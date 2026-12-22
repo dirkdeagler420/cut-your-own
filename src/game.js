@@ -57,7 +57,8 @@ const Game = {};
       },
     };
   }
-  let dpr = Math.min(devicePixelRatio || 1, touch ? 1.25 : 1.5), weak = false;
+  let dpr = Math.min(devicePixelRatio || 1, touch ? 1.25 : 1.5), weak = false, topDpr = Math.min(devicePixelRatio || 1, touch ? 1.75 : 1.5), lowDpr = 0.6;
+  function setShadows(on) { moon.castShadow = torch.castShadow = on; moonAt.x = 999; moon.shadow.needsUpdate = torch.shadow.needsUpdate = on; $('shade').checked = on; }
   function resize() {
     const w = innerWidth || 1, h = innerHeight || 1; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false);
     cam.aspect = w / h; cam.fov = w < h ? 80 : 65; cam.updateProjectionMatrix(); post.size(Math.round(w * dpr), Math.round(h * dpr)); W.snowU.px.value = h * dpr;
@@ -68,17 +69,19 @@ const Game = {};
     await new Promise(r => setTimeout(r, 30));
     try { renderer = new THREE.WebGLRenderer({ canvas: $('view'), powerPreference: 'high-performance' }); }
     catch { $('status').textContent = 'This game needs WebGL, and this browser has it turned off.'; return; }
-    oldGraphics(renderer); weak = touch && GLO.one; if (weak) dpr = Math.min(dpr, 1);
+    oldGraphics(renderer); weak = touch && GLO.one; if (touch) lightShadows(renderer); if (weak) { dpr = Math.min(dpr, 1); topDpr = 1; lowDpr = 0.5; } if (opt.shade === undefined) opt.shade = !weak;
     $('view').addEventListener('webglcontextlost', e => { e.preventDefault(); if (state === 'play') pause(); $('lost').hidden = false; });
-    renderer.shadowMap.enabled = !touch; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     scene = new THREE.Scene(); scene.fog = new THREE.FogExp2(0x1c2228, 0.049); scene.background = new THREE.Color(0x05080b);
     cam = new THREE.PerspectiveCamera(68, 1, 0.08, 140); cam.rotation.order = 'YXZ'; scene.add(cam);
     W = buildWorld(scene, renderer, touch, weak); S = buildSanta(scene, W); Game.S = S; Game.W = W;
 
     hemi = new THREE.HemisphereLight(0x5a7fb0, 0x24202c, 0.3); moon = new THREE.DirectionalLight(0x7fa8f0, 1.15); scene.add(hemi, moon, moon.target);
     // Moonlight throws long tree shadows. They are redrawn only as you move, not every frame.
-    if (!touch) { moon.castShadow = true; moon.shadow.mapSize.set(1536, 1536); const c = moon.shadow.camera; c.left = c.bottom = -25; c.right = c.top = 25; c.near = 10; c.far = 130; moon.shadow.bias = -0.0015; moon.shadow.normalBias = 0.05; moon.shadow.autoUpdate = false; }
-    torch = new THREE.SpotLight(0xffeccb, 0, 38, 0.44, 0.7, 0.75); if (!touch) torch.map = cookie(); torch.castShadow = !touch; torch.shadow.mapSize.set(1024, 1024); torch.shadow.camera.near = 0.25; torch.shadow.bias = -0.002; torch.shadow.normalBias = 0.02;
+    { const n = weak ? 512 : touch ? 1024 : 1536, w = touch ? 21 : 25, c = moon.shadow.camera; moon.shadow.mapSize.set(n, n); c.left = c.bottom = -w; c.right = c.top = w; c.near = 10; c.far = 130; moon.shadow.bias = -0.0015; moon.shadow.normalBias = 0.05; moon.shadow.autoUpdate = false; }
+    torch = new THREE.SpotLight(0xffeccb, 0, 38, 0.44, 0.7, 0.75); if (!touch) torch.map = cookie(); torch.shadow.mapSize.set(touch ? 512 : 1024, touch ? 512 : 1024); if (touch) { torch.shadow.autoUpdate = false; torch.shadow.focus = 1.25;
+      const sh = torch.shadow, up = sh.updateMatrices; sh.updateMatrices = l => { const d = l.distance; l.distance = 20; up.call(sh, l); l.distance = d; }; // past 20 metres nobody can tell
+      const b = new THREE.Box3(), q = new THREE.Sphere(); S.root.traverse(o => { if (o.isMesh && o.castShadow) { b.setFromObject(o).getBoundingSphere(q); if (q.radius < 0.17) o.castShadow = false; } }); } torch.shadow.camera.near = 0.25; torch.shadow.bias = -0.002; torch.shadow.normalBias = 0.02; setShadows(opt.shade);
     torchTarget = new THREE.Object3D(); torch.target = torchTarget; scene.add(torch, torchTarget);
     santaLight = new THREE.PointLight(0xff3a22, 3, 7, 1.6); scene.add(santaLight);
     santaRim = new THREE.PointLight(0x2dffb0, 4, 6, 1.5); scene.add(santaRim);
@@ -201,6 +204,7 @@ const Game = {};
   tap('t-run', () => { stick.run = !stick.run; $('t-run').classList.toggle('on', stick.run); }); tap('t-duck', () => duck()); tap('t-throw', () => toss()); tap('t-light', () => toggleTorch()); tap('t-map', () => toggleMap()); tap('t-pause', () => pause()); tap('t-use', () => { useHeld = true; use(); }, () => { useHeld = false; });
   $('nice').onclick = () => start('nice'); $('naughty').onclick = () => start('naughty'); $('resume').onclick = resume; $('quit').onclick = $('home').onclick = () => { Sound.resume(); reset(); toMenu(); }; $('again').onclick = () => start(level);
   for (const [id, k] of [['vol', 'vol'], ['sens', 'sens'], ['bright', 'bright']]) { $(id).value = opt[k]; $(id).oninput = () => { opt[k] = +$(id).value; store.set('opt', opt); Sound.setVolume(opt.vol); if (post) { post.fin.uniforms.bright.value = opt.bright; if (state === 'pause') post.draw(); } }; }
+  $('shade').onchange = () => { opt.shade = $('shade').checked; store.set('opt', opt); setShadows(opt.shade); pace.keep = opt.shade; pace.before = 0; pace.n = -30; pace.sum = 0; };
   $('caps').checked = opt.caps; $('caps').onchange = () => { opt.caps = $('caps').checked; store.set('opt', opt); $('cap').style.opacity = 0; };
 
   /* ---------- actions ---------- */
@@ -387,7 +391,9 @@ const Game = {};
     { const sx = S.root.position.x, sz = S.root.position.z, a = S.root.rotation.y + 2.5; santaRim.position.set(sx + Math.sin(a) * 0.9, sy + 2.1, sz + Math.cos(a) * 0.9); santaRim.intensity = state === 'caught' ? 3 : 5; }
     for (const q of W.cull) { const dx = q.x === null ? 0 : q.x - cx, dz = q.z === null ? 0 : q.z - cz; q.o.visible = dx * dx + dz * dz < q.r * q.r; }
     W.neon.forEach((m, i) => { const f = Math.sin(t * 2.1 + i * 2) + Math.sin(t * 13.7 + i) > 1.72 ? 0.2 : 1; m.material.color.copy(m.userData.c).multiplyScalar(f); }); { const no = t % 5.5 > 3.6; W.no[0].visible = !no; W.no[1].visible = no; }
-    if (moon.castShadow) { const near2 = Math.hypot(S.root.position.x - cx, S.root.position.z - cz) < 26; moonAt.t -= 1; if (Math.hypot(moonAt.x - cx, moonAt.z - cz) > 1.6 || (near2 && moonAt.t < 0)) { moonAt = { x: cx, z: cz, t: 10 }; moonOver(cx, cz); moon.shadow.needsUpdate = true; } } else { moonOver(cx, cz); }
+    if (moon.castShadow) { const near2 = Math.hypot(S.root.position.x - cx, S.root.position.z - cz) < 26; moonAt.t -= 1; if (Math.hypot(moonAt.x - cx, moonAt.z - cz) > 1.6 || (near2 && moonAt.t < 0)) { moonAt = { x: cx, z: cz, t: touch ? 15 : 10 }; moonOver(cx, cz); moon.shadow.needsUpdate = true; } } else { moonOver(cx, cz); }
+    // The torch swings with every step. On phones its shadows are redrawn on every other frame
+    if (touch && torch.castShadow && torch.intensity > 0 && (tick++ & 1)) torch.shadow.needsUpdate = true;
     W.forest.update(cam, moon.castShadow && moon.shadow.needsUpdate);
     for (const p of puffs) { p.t += dt; const k = p.t / 1.5; p.s.visible = k < 1; if (k < 1) { p.s.position.addScaledVector(p.v, dt); p.v.multiplyScalar(1 - dt * 1.6); p.s.scale.setScalar(0.12 + k * 0.5); p.s.material.opacity = 0.2 * Math.sin(Math.PI * Math.sqrt(k)); } }
     if (state === 'escape' && scene_t < 4.4) { santaLight.position.set(TRUCK.x - 0.3, W.truckY + 1.5, W.truck.position.z + 0.5); santaLight.intensity = 0.35; }
@@ -423,7 +429,20 @@ const Game = {};
 
   /* ---------- loop ---------- */
   function puff() { const p = puffs.find(p => p.t > 1.5); if (!p) return; const f = fwd(); p.t = 0; p.s.position.set(cam.position.x + f.x * 0.45, cam.position.y - 0.2 + f.y * 0.4, cam.position.z + f.z * 0.45); p.v.set(f.x * 0.55 + P.v.x * 0.75, 0.16, f.z * 0.55 + P.v.z * 0.75); }
-  let last = 0, total = 0, slow = 0, frames = 0;
+  let last = 0, total = 0, tick = 0;
+  // Keeps the picture as sharp as the device can manage. It drops resolution when frames run late, and tries raising it when they do not.
+  const pace = { n: 0, sum: 0, limit: 0.024, before: 0, start: 0, wasted: 0, good: 0, wait: 2, up: false };
+  function tune(raw) {
+    if (raw > 0.25) return; if (pace.n < 0) { pace.n++; return; } pace.sum += raw; if (++pace.n < 60) return; const avg = pace.sum / pace.n; pace.n = pace.sum = 0;
+    const set = v => { dpr = v; resize(); post.draw(); pace.n = -10; }; // resizing blanks the canvas, so draw again at once
+    if (avg > pace.limit) {
+      if (pace.up) { topDpr = Math.max(lowDpr, dpr / 1.15); pace.up = false; pace.good = 0; set(topDpr); return; } // that last step up was too much
+      // If going softer does not help, the phone itself is holding the frame rate down (Low Power Mode does), so put the picture back
+      if (pace.before && avg > pace.before * 0.94) { if (++pace.wasted > 1 && avg < 0.036) { pace.limit = avg * 1.2; pace.before = 0; pace.wasted = 0; set(pace.start); return; } } else pace.wasted = 0;
+      if (!pace.before) { pace.start = dpr; pace.before = avg; } pace.good = 0; // before = how slow it was at the start
+      if (touch && moon.castShadow && !pace.keep && avg > 0.03 && dpr <= Math.max(0.7, lowDpr)) { setShadows(false); pace.before = 0; pace.n = -30; } else if (dpr > lowDpr) set(Math.max(lowDpr, dpr * 0.84));
+    } else { pace.before = 0; pace.wasted = 0; pace.up = false; if (++pace.good >= pace.wait && dpr < topDpr - 0.01) { pace.good = 0; pace.wait = 4; pace.up = true; set(Math.min(topDpr, dpr * 1.15)); } }
+  }
   function frame(dt) {
     total += dt; if (state === 'play') for (let left = dt; left > 1e-5 && state === 'play'; left -= 0.034) stepPlay(Math.min(left, 0.034)); else if (state !== 'pause') stepShards(dt);
     place(dt, total); lights(dt, total); fade = lerp(fade, fadeTo, Math.min(1, dt * 1.8)); $('fade').style.opacity = state === 'end' ? (P.found === 3 && P.fix >= 1 ? 1 : 1) : fade;
@@ -433,9 +452,8 @@ const Game = {};
   function loop(now) {
     requestAnimationFrame(loop); const raw = (now - last) / 1000; last = now; const dt = clamp(raw, 0, 0.1); if (state === 'pause' || Game.manual) return;
     frame(dt); if (state !== 'end' || fade < 0.99) post.draw();
-    // Drop resolution on machines that cannot keep up
-    if (raw < 0.5 && ++frames > 20) { slow = lerp(slow, raw, 0.04); if (frames > 90 && slow > 0.027 && dpr > (weak ? 0.5 : 0.6)) { dpr = Math.max(weak ? 0.5 : 0.6, dpr * 0.82); frames = 0; slow = 0.016; resize(); } }
+    if (state === 'play') tune(raw);
   }
-  Object.defineProperties(Game, Object.getOwnPropertyDescriptors({ start, frame, keys, draw: () => post.draw(), use, toss, get state() { return state; }, get items() { return items; }, get threat() { return threat; }, watchers, hold(v) { useHeld = v; }, look, toggleMap, duck }));
+  Object.defineProperties(Game, Object.getOwnPropertyDescriptors({ start, frame, keys, draw: () => post.draw(), use, toss, get state() { return state; }, get items() { return items; }, get threat() { return threat; }, watchers, tune, get dpr() { return dpr; }, setShadows, hold(v) { useHeld = v; }, look, toggleMap, duck }));
   boot().catch(e => { console.error(e); if (!window.tooOld) $('status').textContent = 'The farm could not be built on this device. Close some other tabs and reload.'; });
 })();

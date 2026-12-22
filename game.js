@@ -86,7 +86,13 @@ const Game = {};
       }
     };
   }
-  let dpr = Math.min(devicePixelRatio || 1, touch ? 1.25 : 1.5), weak = false;
+  let dpr = Math.min(devicePixelRatio || 1, touch ? 1.25 : 1.5), weak = false, topDpr = Math.min(devicePixelRatio || 1, touch ? 1.75 : 1.5), lowDpr = 0.6;
+  function setShadows(on2) {
+    moon.castShadow = torch.castShadow = on2;
+    moonAt.x = 999;
+    moon.shadow.needsUpdate = torch.shadow.needsUpdate = on2;
+    $("shade").checked = on2;
+  }
   function resize() {
     const w = innerWidth || 1, h = innerHeight || 1;
     renderer.setPixelRatio(dpr);
@@ -111,13 +117,19 @@ const Game = {};
     }
     oldGraphics(renderer);
     weak = touch && GLO.one;
-    if (weak) dpr = Math.min(dpr, 1);
+    if (touch) lightShadows(renderer);
+    if (weak) {
+      dpr = Math.min(dpr, 1);
+      topDpr = 1;
+      lowDpr = 0.5;
+    }
+    if (opt.shade === void 0) opt.shade = !weak;
     $("view").addEventListener("webglcontextlost", (e) => {
       e.preventDefault();
       if (state === "play") pause();
       $("lost").hidden = false;
     });
-    renderer.shadowMap.enabled = !touch;
+    renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     scene = new THREE.Scene();
     scene.fog = new THREE.FogExp2(1843752, 0.049);
@@ -132,12 +144,11 @@ const Game = {};
     hemi = new THREE.HemisphereLight(5930928, 2367532, 0.3);
     moon = new THREE.DirectionalLight(8366320, 1.15);
     scene.add(hemi, moon, moon.target);
-    if (!touch) {
-      moon.castShadow = true;
-      moon.shadow.mapSize.set(1536, 1536);
-      const c = moon.shadow.camera;
-      c.left = c.bottom = -25;
-      c.right = c.top = 25;
+    {
+      const n = weak ? 512 : touch ? 1024 : 1536, w = touch ? 21 : 25, c = moon.shadow.camera;
+      moon.shadow.mapSize.set(n, n);
+      c.left = c.bottom = -w;
+      c.right = c.top = w;
       c.near = 10;
       c.far = 130;
       moon.shadow.bias = -15e-4;
@@ -146,11 +157,29 @@ const Game = {};
     }
     torch = new THREE.SpotLight(16772299, 0, 38, 0.44, 0.7, 0.75);
     if (!touch) torch.map = cookie();
-    torch.castShadow = !touch;
-    torch.shadow.mapSize.set(1024, 1024);
+    torch.shadow.mapSize.set(touch ? 512 : 1024, touch ? 512 : 1024);
+    if (touch) {
+      torch.shadow.autoUpdate = false;
+      torch.shadow.focus = 1.25;
+      const sh = torch.shadow, up = sh.updateMatrices;
+      sh.updateMatrices = (l) => {
+        const d = l.distance;
+        l.distance = 20;
+        up.call(sh, l);
+        l.distance = d;
+      };
+      const b = new THREE.Box3(), q = new THREE.Sphere();
+      S.root.traverse((o) => {
+        if (o.isMesh && o.castShadow) {
+          b.setFromObject(o).getBoundingSphere(q);
+          if (q.radius < 0.17) o.castShadow = false;
+        }
+      });
+    }
     torch.shadow.camera.near = 0.25;
     torch.shadow.bias = -2e-3;
     torch.shadow.normalBias = 0.02;
+    setShadows(opt.shade);
     torchTarget = new THREE.Object3D();
     torch.target = torchTarget;
     scene.add(torch, torchTarget);
@@ -647,6 +676,15 @@ const Game = {};
       }
     };
   }
+  $("shade").onchange = () => {
+    opt.shade = $("shade").checked;
+    store.set("opt", opt);
+    setShadows(opt.shade);
+    pace.keep = opt.shade;
+    pace.before = 0;
+    pace.n = -30;
+    pace.sum = 0;
+  };
   $("caps").checked = opt.caps;
   $("caps").onchange = () => {
     opt.caps = $("caps").checked;
@@ -1254,13 +1292,14 @@ const Game = {};
       const near2 = Math.hypot(S.root.position.x - cx, S.root.position.z - cz) < 26;
       moonAt.t -= 1;
       if (Math.hypot(moonAt.x - cx, moonAt.z - cz) > 1.6 || near2 && moonAt.t < 0) {
-        moonAt = { x: cx, z: cz, t: 10 };
+        moonAt = { x: cx, z: cz, t: touch ? 15 : 10 };
         moonOver(cx, cz);
         moon.shadow.needsUpdate = true;
       }
     } else {
       moonOver(cx, cz);
     }
+    if (touch && torch.castShadow && torch.intensity > 0 && tick++ & 1) torch.shadow.needsUpdate = true;
     W.forest.update(cam, moon.castShadow && moon.shadow.needsUpdate);
     for (const p of puffs) {
       p.t += dt;
@@ -1437,7 +1476,63 @@ const Game = {};
     p.s.position.set(cam.position.x + f.x * 0.45, cam.position.y - 0.2 + f.y * 0.4, cam.position.z + f.z * 0.45);
     p.v.set(f.x * 0.55 + P.v.x * 0.75, 0.16, f.z * 0.55 + P.v.z * 0.75);
   }
-  let last = 0, total = 0, slow = 0, frames = 0;
+  let last = 0, total = 0, tick = 0;
+  const pace = { n: 0, sum: 0, limit: 0.024, before: 0, start: 0, wasted: 0, good: 0, wait: 2, up: false };
+  function tune(raw) {
+    if (raw > 0.25) return;
+    if (pace.n < 0) {
+      pace.n++;
+      return;
+    }
+    pace.sum += raw;
+    if (++pace.n < 60) return;
+    const avg = pace.sum / pace.n;
+    pace.n = pace.sum = 0;
+    const set = (v) => {
+      dpr = v;
+      resize();
+      post.draw();
+      pace.n = -10;
+    };
+    if (avg > pace.limit) {
+      if (pace.up) {
+        topDpr = Math.max(lowDpr, dpr / 1.15);
+        pace.up = false;
+        pace.good = 0;
+        set(topDpr);
+        return;
+      }
+      if (pace.before && avg > pace.before * 0.94) {
+        if (++pace.wasted > 1 && avg < 0.036) {
+          pace.limit = avg * 1.2;
+          pace.before = 0;
+          pace.wasted = 0;
+          set(pace.start);
+          return;
+        }
+      } else pace.wasted = 0;
+      if (!pace.before) {
+        pace.start = dpr;
+        pace.before = avg;
+      }
+      pace.good = 0;
+      if (touch && moon.castShadow && !pace.keep && avg > 0.03 && dpr <= Math.max(0.7, lowDpr)) {
+        setShadows(false);
+        pace.before = 0;
+        pace.n = -30;
+      } else if (dpr > lowDpr) set(Math.max(lowDpr, dpr * 0.84));
+    } else {
+      pace.before = 0;
+      pace.wasted = 0;
+      pace.up = false;
+      if (++pace.good >= pace.wait && dpr < topDpr - 0.01) {
+        pace.good = 0;
+        pace.wait = 4;
+        pace.up = true;
+        set(Math.min(topDpr, dpr * 1.15));
+      }
+    }
+  }
   function frame(dt) {
     total += dt;
     if (state === "play") for (let left = dt; left > 1e-5 && state === "play"; left -= 0.034) stepPlay(Math.min(left, 0.034));
@@ -1465,15 +1560,7 @@ const Game = {};
     if (state === "pause" || Game.manual) return;
     frame(dt);
     if (state !== "end" || fade < 0.99) post.draw();
-    if (raw < 0.5 && ++frames > 20) {
-      slow = lerp(slow, raw, 0.04);
-      if (frames > 90 && slow > 0.027 && dpr > (weak ? 0.5 : 0.6)) {
-        dpr = Math.max(weak ? 0.5 : 0.6, dpr * 0.82);
-        frames = 0;
-        slow = 0.016;
-        resize();
-      }
-    }
+    if (state === "play") tune(raw);
   }
   Object.defineProperties(Game, Object.getOwnPropertyDescriptors({ start, frame, keys, draw: () => post.draw(), use, toss, get state() {
     return state;
@@ -1481,7 +1568,9 @@ const Game = {};
     return items;
   }, get threat() {
     return threat;
-  }, watchers, hold(v) {
+  }, watchers, tune, get dpr() {
+    return dpr;
+  }, setShadows, hold(v) {
     useHeld = v;
   }, look, toggleMap, duck }));
   boot().catch((e) => {

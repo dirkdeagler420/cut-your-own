@@ -128,7 +128,7 @@ function buildWorld(scene, renderer, low, weak) {
       vec3 q=floor(n*170.);float s=step(.9975,h(q))*smoothstep(.12,.5,n.y);c+=s*h(q+3.)*.35;
       c=mix(c,vec3(.0116,.0159,.0212)*gel(cameraPosition.xz+n.xz*40.)*2.,1.-smoothstep(-.05,.6,n.y));float m=dot(n,normalize(vec3(-.45,.5,-.75)));c+=vec3(.75,.82,.9)*smoothstep(.9988,.9991,m)*(.55+.3*h(floor(n*60.)));c+=vec3(.05,.07,.1)*pow(max(m,0.),60.);gl_FragColor=vec4(c,1.);${PACK}}`
   }));
-  sky.renderOrder = -1;
+  sky.renderOrder = 1;
   scene.add(sky);
   W.sky = sky;
   const atlas = boughAtlas(), treeMat = needleMaterial(W.wind, atlas, !low);
@@ -309,6 +309,12 @@ function buildWorld(scene, renderer, low, weak) {
     t.castShadow = t.receiveShadow = true;
     g.add(t);
     W.big = g;
+    if (low) {
+      t.castShadow = false;
+      const k2 = SPECIES[1], n = 1.62 / k2.r * K, c = forest.cutout(1, 1);
+      c.setMatrixAt(0, m4.makeScale(n, K * sp2.H / k2.H, n));
+      g.add(c);
+    }
     Nav.addCircle(BIG.x, BIG.z, 3.7, false, 3.7);
     avoid(BIG.x, BIG.z, 7);
     const rad = (h) => sp2.r * K * sp2.shape(h / H), bp = [];
@@ -386,7 +392,7 @@ function buildWorld(scene, renderer, low, weak) {
       p.y = groundY(p.x, p.z);
       posts.setMatrixAt(i, m4.compose(v3.set(p.x, p.y - 0.4, p.z), qt.setFromEuler(e.set(R(-0.06, 0.06), R(0, 6), R(-0.06, 0.06))), sc.set(1, R(0.94, 1.08), 1)));
     });
-    posts.castShadow = true;
+    posts.castShadow = !low;
     posts.computeBoundingSphere();
     scene.add(posts);
     const net = canvasTex(64, 64, (g2) => {
@@ -1682,7 +1688,7 @@ uniform sampler2D mask,mud;varying vec3 vWP;float wet;
       ge.setIndex(I);
       const me = new THREE.Mesh(ge, mat);
       me.receiveShadow = true;
-      me.castShadow = true;
+      me.castShadow = !low;
       scene.add(me);
       W.cull.push({ o: me, x: (cx + 0.5) * C * HS - 96, z: (cz + 0.5) * C * HS - 96, r: 78 });
     }
@@ -1703,7 +1709,7 @@ uniform sampler2D mask,mud;varying vec3 vWP;float wet;
       if (o.isMesh && !o.isInstancedMesh && o.castShadow) {
         b.setFromObject(o);
         b.getBoundingSphere(s);
-        if (s.radius < 0.27) o.castShadow = false;
+        if (s.radius < (low ? 0.42 : 0.27)) o.castShadow = false;
       }
     });
   }

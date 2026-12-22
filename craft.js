@@ -18,6 +18,13 @@ ${v}=${v}*(${v}*(${v}*.305306+.682171)+.012523);
   }
   if (GLO.ldr) C.fog_fragment += "\n#ifndef NO_PACK\ngl_FragColor.rgb=sqrt(clamp(gl_FragColor.rgb*.25,0.,1.));\n#endif";
 }
+function lightShadows(renderer) {
+  const C = THREE.ShaderChunk, a = "shadow = texture2DCompare( shadowMap, shadowCoord.xy, shadowCoord.z );";
+  if (!C.shadowmap_pars_fragment.includes(a)) return;
+  renderer.shadowMap.type = THREE.BasicShadowMap;
+  C.shadowmap_pars_fragment = C.shadowmap_pars_fragment.replace(a, `vec2 sq=shadowCoord.xy*shadowMapSize-.5,sf=fract(sq),st=1./shadowMapSize,sb=(floor(sq)+.5)*st;
+    shadow=mix(mix(texture2DCompare(shadowMap,sb,shadowCoord.z),texture2DCompare(shadowMap,sb+vec2(st.x,0.),shadowCoord.z),sf.x),mix(texture2DCompare(shadowMap,sb+vec2(0.,st.y),shadowCoord.z),texture2DCompare(shadowMap,sb+st,shadowCoord.z),sf.x),sf.y);`);
+}
 const srgbMap = (t) => {
   if (!GLO.one) t.colorSpace = THREE.SRGBColorSpace;
   return t;
@@ -564,7 +571,21 @@ class Forest {
     const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: atlas, alphaTest: 0.4, side: THREE.DoubleSide }), ghost = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, map: atlas, alphaTest: 0.4, side: THREE.DoubleSide });
     this.depth = depth;
     this.ghost = ghost;
-    for (const k of this.kinds) k.far = this.bake(renderer, k, atlas);
+    for (const k of this.kinds) {
+      k.far = this.bake(renderer, k, atlas);
+      if (!low) continue;
+      const o = { map: k.far.mat.map, alphaTest: 0.45, side: THREE.DoubleSide };
+      k.ghost = new THREE.MeshBasicMaterial({ ...o, colorWrite: false, depthWrite: false });
+      k.depth = new THREE.MeshDepthMaterial({ ...o, depthPacking: THREE.RGBADepthPacking });
+      k.depth.onBeforeCompile = (s) => {
+        s.vertexShader = s.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+        vec3 lp=-(vec4(modelViewMatrix[3].xyz,0.)*modelViewMatrix).xyz-instanceMatrix[3].xyz; // works in the parent's space, so parents may move but not turn
+        vec2 ld=normalize(lp.xz+.0001);transformed=vec3(transformed.x*ld.y,transformed.y,-transformed.x*ld.x);
+        #endif`);
+      };
+      k.depth.customProgramCacheKey = () => "cutout";
+    }
   }
   bake(renderer, k, atlas) {
     const H = k.sp.H * 1.04, w = k.sp.r * 1.42, plain = GLO.one || GLO.ldr, gain = plain ? 2.5 : 1, rt = new THREE.WebGLRenderTarget(256, 512, { type: plain ? THREE.UnsignedByteType : THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }), s = new THREE.Scene(), c = new THREE.OrthographicCamera(-w, w, H, -0.12, 0.1, 40);
@@ -595,6 +616,20 @@ class Forest {
   add(t) {
     this.list.push(t);
   }
+  // Flat stand-ins that exist only in the shadow pass
+  cutout(kind, n) {
+    const k = this.kinds[kind], im = new THREE.InstancedMesh(k.far.geo, k.ghost, n);
+    im.customDepthMaterial = k.depth;
+    im.castShadow = true;
+    im.frustumCulled = false;
+    im.onBeforeShadow = () => {
+      im.count = n;
+    };
+    im.onBeforeRender = () => {
+      im.count = 0;
+    };
+    return im;
+  }
   build() {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), n = this.list.length;
     this.mats = new Float32Array(n * 16);
@@ -613,19 +648,26 @@ class Forest {
       const cnt = this.list.filter((t) => t.kind === ki).length + 1, mk = (g, mt, cast) => {
         const im = new THREE.InstancedMesh(g, mt, cnt);
         im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        if (mt !== this.ghost) im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cnt * 3).fill(1), 3);
+        if (!cast) im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cnt * 3).fill(1), 3);
         im.frustumCulled = false;
         im.count = 0;
-        im.receiveShadow = mt !== this.ghost;
+        im.receiveShadow = !cast;
         im.castShadow = cast;
         this.scene.add(im);
         return im;
       };
       k.im = [mk(k.geo[0], this.mat, false), mk(k.geo[1], this.mat, false), mk(k.far.geo, k.far.mat, false)];
-      if (!this.low) {
-        const gh = mk(k.geo[1], this.ghost, true);
-        gh.customDepthMaterial = this.depth;
+      {
+        const gh = this.low ? mk(k.far.geo, k.ghost, true) : mk(k.geo[1], this.ghost, true);
+        gh.customDepthMaterial = k.depth || this.depth;
         k.im.push(gh);
+        gh.total = 0;
+        gh.onBeforeShadow = () => {
+          gh.count = gh.total;
+        };
+        gh.onBeforeRender = () => {
+          gh.count = 0;
+        };
       }
     }
   }
@@ -649,7 +691,14 @@ class Forest {
       const dx = this.px[i] - cx, dz = this.pz[i] - cz, r2 = dx * dx + dz * dz;
       if (r2 > F2) continue;
       const t = this.list[i], k = kinds[t.kind], r = Math.sqrt(r2), front = dx * fx + dz * fz > r * 0.42 - 2.6;
-      if (k.im[3] && r2 < 625 && (all || front || r2 < 100)) put(k.im[3], i);
+      if (k.im[3] && r2 < 625 && (all || front || r2 < 100)) {
+        const o = put(k.im[3], i);
+        if (this.low) {
+          const a = k.im[3].instanceMatrix.array;
+          a[o] = a[o + 10] = t.w;
+          a[o + 1] = a[o + 2] = a[o + 8] = a[o + 9] = 0;
+        }
+      }
       if (!front) continue;
       if (r2 < N2) put(k.im[0], i, t.c);
       else if (r2 < M2) put(k.im[1], i, t.c);
@@ -668,6 +717,7 @@ class Forest {
     }
     for (const k of kinds) for (const im of k.im) {
       im.visible = im.count > 0;
+      if (im === k.im[3]) im.total = im.count;
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
     }

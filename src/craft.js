@@ -16,6 +16,13 @@ function oldGraphics(renderer) {
   renderer.setRenderTarget(rt); GLO.ldr = gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE || (GLO.one && !gl.getExtension('OES_texture_half_float_linear')); renderer.setRenderTarget(null); rt.dispose(); while (gl.getError()) { /* clear it */ }
   if (GLO.ldr) C.fog_fragment += '\n#ifndef NO_PACK\ngl_FragColor.rgb=sqrt(clamp(gl_FragColor.rgb*.25,0.,1.));\n#endif';
 }
+// Phones look up four shadow samples per pixel and blend them, in place of the seventeen or more used on computers
+function lightShadows(renderer) {
+  const C = THREE.ShaderChunk, a = 'shadow = texture2DCompare( shadowMap, shadowCoord.xy, shadowCoord.z );';
+  if (!C.shadowmap_pars_fragment.includes(a)) return; renderer.shadowMap.type = THREE.BasicShadowMap;
+  C.shadowmap_pars_fragment = C.shadowmap_pars_fragment.replace(a, `vec2 sq=shadowCoord.xy*shadowMapSize-.5,sf=fract(sq),st=1./shadowMapSize,sb=(floor(sq)+.5)*st;
+    shadow=mix(mix(texture2DCompare(shadowMap,sb,shadowCoord.z),texture2DCompare(shadowMap,sb+vec2(st.x,0.),shadowCoord.z),sf.x),mix(texture2DCompare(shadowMap,sb+vec2(0.,st.y),shadowCoord.z),texture2DCompare(shadowMap,sb+st,shadowCoord.z),sf.x),sf.y);`);
+}
 const srgbMap = t => { if (!GLO.one) t.colorSpace = THREE.SRGBColorSpace; return t; };
 // Safari has no canvas blur, so soften small pictures by hand
 function soften(g, w, h, r) {
@@ -250,7 +257,16 @@ class Forest {
     this.near = weak ? 6 : low ? 8 : 12.5; this.mid = weak ? 14 : low ? 19 : 27; this.range = weak ? 46 : 56; this.far = this.range; this.list = []; this.scene = scene; this.kinds = SPECIES.map(sp => ({ sp, geo: [conifer(sp, low ? 1 : 0), conifer(sp, 1)] })); this.mat = mat; this.low = low;
     const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: atlas, alphaTest: 0.4, side: THREE.DoubleSide }), ghost = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, map: atlas, alphaTest: 0.4, side: THREE.DoubleSide }); // the shadow pass copies map and cut-off from this
     this.depth = depth; this.ghost = ghost;
-    for (const k of this.kinds) k.far = this.bake(renderer, k, atlas);
+    for (const k of this.kinds) {
+      k.far = this.bake(renderer, k, atlas); if (!low) continue;
+      // On phones each tree's shadow comes from its flat picture, turned to face whichever light is being drawn
+      const o = { map: k.far.mat.map, alphaTest: 0.45, side: THREE.DoubleSide }; k.ghost = new THREE.MeshBasicMaterial({ ...o, colorWrite: false, depthWrite: false }); k.depth = new THREE.MeshDepthMaterial({ ...o, depthPacking: THREE.RGBADepthPacking });
+      k.depth.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+        vec3 lp=-(vec4(modelViewMatrix[3].xyz,0.)*modelViewMatrix).xyz-instanceMatrix[3].xyz; // works in the parent's space, so parents may move but not turn
+        vec2 ld=normalize(lp.xz+.0001);transformed=vec3(transformed.x*ld.y,transformed.y,-transformed.x*ld.x);
+        #endif`); }; k.depth.customProgramCacheKey = () => 'cutout';
+    }
   }
   bake(renderer, k, atlas) {
     const H = k.sp.H * 1.04, w = k.sp.r * 1.42, plain = GLO.one || GLO.ldr, gain = plain ? 2.5 : 1, rt = new THREE.WebGLRenderTarget(256, 512, { type: plain ? THREE.UnsignedByteType : THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }), s = new THREE.Scene(), c = new THREE.OrthographicCamera(-w, w, H, -0.12, 0.1, 40); c.position.z = 20;
@@ -259,21 +275,25 @@ class Forest {
     const mat = new THREE.MeshLambertMaterial({ map: rt.texture, alphaTest: 0.45 }); mat.color.setScalar(1 / gain); mat.defines = { LINEAR_MAP: '' }; return { geo: g, mat };
   }
   add(t) { this.list.push(t); }
+  // Flat stand-ins that exist only in the shadow pass
+  cutout(kind, n) { const k = this.kinds[kind], im = new THREE.InstancedMesh(k.far.geo, k.ghost, n); im.customDepthMaterial = k.depth; im.castShadow = true; im.frustumCulled = false; im.onBeforeShadow = () => { im.count = n; }; im.onBeforeRender = () => { im.count = 0; }; return im; }
   build() {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), n = this.list.length; this.mats = new Float32Array(n * 16); this.px = new Float32Array(n); this.pz = new Float32Array(n);
     this.list.forEach((t, i) => { e.set((t.lz || 0) * t.lean + R(-0.03, 0.03), R(0, 6.28), -(t.lx || 0) * t.lean + R(-0.03, 0.03), 'XZY'); m.compose(new THREE.Vector3(t.x, t.y, t.z), q.setFromEuler(e), new THREE.Vector3(t.w, t.h, t.w)); m.toArray(this.mats, i * 16); this.px[i] = t.x; this.pz[i] = t.z; const b = R(0.72, 1.18); t.c = [b * R(0.88, 1.12), b, b * R(0.86, 1.06)]; });
-    for (const [ki, k] of this.kinds.entries()) { const cnt = this.list.filter(t => t.kind === ki).length + 1, mk = (g, mt, cast) => { const im = new THREE.InstancedMesh(g, mt, cnt); im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); if (mt !== this.ghost) im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cnt * 3).fill(1), 3); im.frustumCulled = false; im.count = 0; im.receiveShadow = mt !== this.ghost; im.castShadow = cast; this.scene.add(im); return im; };
-      k.im = [mk(k.geo[0], this.mat, false), mk(k.geo[1], this.mat, false), mk(k.far.geo, k.far.mat, false)]; if (!this.low) { const gh = mk(k.geo[1], this.ghost, true); gh.customDepthMaterial = this.depth; k.im.push(gh); } }
+    for (const [ki, k] of this.kinds.entries()) { const cnt = this.list.filter(t => t.kind === ki).length + 1, mk = (g, mt, cast) => { const im = new THREE.InstancedMesh(g, mt, cnt); im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); if (!cast) im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cnt * 3).fill(1), 3); im.frustumCulled = false; im.count = 0; im.receiveShadow = !cast; im.castShadow = cast; this.scene.add(im); return im; };
+      k.im = [mk(k.geo[0], this.mat, false), mk(k.geo[1], this.mat, false), mk(k.far.geo, k.far.mat, false)]; { const gh = this.low ? mk(k.far.geo, k.ghost, true) : mk(k.geo[1], this.ghost, true); gh.customDepthMaterial = k.depth || this.depth; k.im.push(gh);
+        // It exists only for the shadow pass, so it draws nothing in the ordinary view
+        gh.total = 0; gh.onBeforeShadow = () => { gh.count = gh.total; }; gh.onBeforeRender = () => { gh.count = 0; }; } }
   }
   update(cam, all) {
     const cx = cam.position.x, cz = cam.position.z, d = cam.getWorldDirection(this.v ??= new THREE.Vector3()), l = Math.hypot(d.x, d.z) || 1, fx = d.x / l, fz = d.z / l, N2 = this.near ** 2, M2 = this.mid ** 2, F2 = this.far ** 2, kinds = this.kinds; for (const k of kinds) for (const im of k.im) im.count = 0;
     const put = (im, i, c) => { const o = im.count * 16, a = im.instanceMatrix.array, s = i * 16; for (let j = 0; j < 16; j++) a[o + j] = this.mats[s + j]; if (c) { const b = im.instanceColor.array, w = im.count * 3; b[w] = c[0]; b[w + 1] = c[1]; b[w + 2] = c[2]; } im.count++; return o; };
     for (let i = 0; i < this.list.length; i++) {
       const dx = this.px[i] - cx, dz = this.pz[i] - cz, r2 = dx * dx + dz * dz; if (r2 > F2) continue; const t = this.list[i], k = kinds[t.kind], r = Math.sqrt(r2), front = dx * fx + dz * fz > r * 0.42 - 2.6;
-      if (k.im[3] && r2 < 625 && (all || front || r2 < 100)) put(k.im[3], i);
+      if (k.im[3] && r2 < 625 && (all || front || r2 < 100)) { const o = put(k.im[3], i); if (this.low) { const a = k.im[3].instanceMatrix.array; a[o] = a[o + 10] = t.w; a[o + 1] = a[o + 2] = a[o + 8] = a[o + 9] = 0; } }
       if (!front) continue;
       if (r2 < N2) put(k.im[0], i, t.c); else if (r2 < M2) put(k.im[1], i, t.c); else { const im = k.im[2], o = put(im, i, t.c), a = im.instanceMatrix.array, c = -dz / r, s = -dx / r; a[o] = c * t.w; a[o + 1] = 0; a[o + 2] = -s * t.w; a[o + 4] = 0; a[o + 5] = t.h; a[o + 6] = 0; a[o + 8] = s * t.w; a[o + 9] = 0; a[o + 10] = c * t.w; }
     }
-    for (const k of kinds) for (const im of k.im) { im.visible = im.count > 0; im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; }
+    for (const k of kinds) for (const im of k.im) { im.visible = im.count > 0; if (im === k.im[3]) im.total = im.count; im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true; }
   }
 }
