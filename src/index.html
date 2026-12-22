@@ -71,6 +71,7 @@ input[type=checkbox]{width:22px;height:22px;accent-color:var(--berry);margin:0}
 @media(max-width:640px) and (pointer:coarse){#use{width:calc(100% - 184px)}}
 @media(max-height:480px) and (pointer:coarse){#t-light,#t-map,#t-pause{top:42px!important}#touch #t-light,#touch #t-map,#touch #t-pause{width:58px;height:58px}#t-use{right:96px!important;bottom:112px!important}#say,#use,#cap{width:calc(100% - 384px)}#say{font-size:17px}}
 @media(pointer:coarse){.keys{display:none}}
+@media(max-width:640px) and (max-height:620px){#menu{background:linear-gradient(0deg,rgba(4,9,11,.95) 56%,rgba(4,9,11,0) 88%)}}
 @media(max-height:640px){#menu h1{font-size:50px;margin-bottom:10px}.row{margin:7px -5px}.lede{font-size:16px}dl{font-size:15px;gap:0 12px;margin-bottom:8px}}
 </style>
 </head>
@@ -106,10 +107,10 @@ input[type=checkbox]{width:22px;height:22px;accent-color:var(--berry);margin:0}
 <main id="menu" class="screen">
   <div class="panel">
     <h1>Cut your own</h1>
-    <p class="lede">Kringle's tree farm closed three winters ago, on account of the incidents. You only wanted a nice fir. Now the gate is chained, your truck is in pieces and a man in red is offering a trim. Find the keys, the battery and the gas can. Then drive.</p>
+    <p class="lede">Kringle's tree farm closed three winters ago, on account of the incidents. You only wanted a nice fir. Now the gate is chained, your truck is in pieces and somebody has left all the lights on. Find the keys, the battery and the gas can. Then drive.</p>
     <div class="row">
-      <button id="nice" disabled>Nice<small>He is slower, and forgets</small></button>
-      <button id="naughty" class="go" disabled>Naughty<small>He is on your trail</small></button>
+      <button id="nice" disabled>Nice<small>With a head start</small></button>
+      <button id="naughty" class="go" disabled>Naughty<small>No mercy, no returns</small></button>
     </div>
     <dl class="keys">
       <dt>W A S D</dt><dd>Walk. Hold Shift to run, C to crouch</dd>

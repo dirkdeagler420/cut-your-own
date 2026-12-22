@@ -234,15 +234,19 @@ function needleMaterial(wind, atlas, a2c) {
   const m = new THREE.MeshLambertMaterial({ map: atlas, alphaTest: 0.4, side: THREE.DoubleSide, vertexColors: true, alphaToCoverage: a2c });
   m.extensions = { derivatives: true };
   m.onBeforeCompile = s => {
-    s.uniforms.uT = wind;
-    s.vertexShader = 'uniform float uT;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    s.uniforms.uT = wind; s.uniforms.uW = wind.gust;
+    s.vertexShader = 'uniform float uT;uniform vec3 uW;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       vec3 wo=vec3(0.);
       #ifdef USE_INSTANCING
       wo=instanceMatrix[3].xyz;
       #endif
       float gust=.55+.45*sin(uT*.42-wo.x*.09-wo.z*.05)+.3*sin(uT*1.1+wo.z*.13);float ph=wo.x*.7+wo.z*.9;
       float sway=transformed.y*transformed.y*.0022*gust;transformed.x+=sin(uT*1.15+ph)*sway;transformed.z+=cos(uT*.9+ph)*sway;
-      float rim=length(position.xz);transformed.y+=sin(uT*2.3+position.x*3.1+position.z*2.7+ph)*.022*rim*gust;`);
+      float rim=length(position.xz);transformed.y+=sin(uT*2.3+position.x*3.1+position.z*2.7+ph)*.022*rim*gust;
+      #ifdef USE_INSTANCING
+      if(uW.z>.01){vec3 wl=(vec4(uW.x,0.,uW.y,0.)*instanceMatrix).xyz/dot(instanceMatrix[0],instanceMatrix[0]);float buf=.62+.38*sin(uT*4.6+ph*1.7);
+      transformed.xz+=wl.xz*uW.z*transformed.y*transformed.y*.0075*buf;transformed.y+=sin(uT*11.+position.x*5.+position.z*4.+ph)*.035*rim*uW.z;}
+      #endif`);
     // Keep fine needles solid as they shrink with distance, and light both sides of a card alike
     s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
       {vec2 tx=vMapUv*1024.;vec2 a=dFdx(tx),b=dFdy(tx);float mip=max(0.,.5*log2(max(dot(a,a),dot(b,b))));diffuseColor.a*=1.+mip*.34;vec3 gn=normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition)));diffuseColor.a*=smoothstep(.02,.2,abs(dot(gn,normalize(vViewPosition))));${a2c ? 'diffuseColor.a=clamp((diffuseColor.a-.42)/max(fwidth(diffuseColor.a),.0001)+.5,0.,1.);if(diffuseColor.a<.02)discard;' : 'if(diffuseColor.a<.42)discard;'}}`)

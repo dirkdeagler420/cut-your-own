@@ -28,7 +28,7 @@ const GEL = `vec3 gel(vec2 p){float a=smoothstep(-.55,.55,sin(p.x*.071+1.1)*cos(
 /* ---------- the farm ---------- */
 function buildWorld(scene, renderer, low, weak) {
   const PACK = GLO.ldr ? 'gl_FragColor.rgb=sqrt(gl_FragColor.rgb*.25);' : '';
-  const W = { wind: { value: 0 }, bulbs: [], lights: [], spots: {}, snowmen: [], flames: [], cull: [], tints: [], elves: [], nuts: [], neon: [], avoid: [] };
+  const W = { wind: { value: 0, gust: { value: new THREE.Vector3() } }, bulbs: [], lights: [], spots: {}, snowmen: [], flames: [], cull: [], tints: [], elves: [], nuts: [], neon: [], avoid: [] };
   const M = buildMaterials(), std = M.std; W.M = M;
   M.ice = std({ color: 0x9dbccc, roughness: 0.12, metalness: 0.1, transparent: true, opacity: 0.72 }); M.rope = std({ color: 0x6f5a3c }); M.skin = std({ color: 0xb9805e, roughness: 0.55 }); M.teeth = std({ color: 0xc4b48c, roughness: 0.45 }); M.carrot = std({ color: 0x9a4d1c, roughness: 0.8 }); M.stone = snowy(std({ ...surface((x, y) => { const v = fbm(0, x, y) * 0.6 + fbm(2, x, y) * 0.4, m = smooth(0.6, 0.75, fbm(1, x + 30, y)); return [...mixc([34 + v * 72, 35 + v * 70, 38 + v * 68], [34, 48, 30], m * 0.7), v]; }), bumpScale: 5 }));
   const cRed = M.cloth(0x7d1f1b), cGreen = M.cloth(0x27553a), cGrey = M.cloth(0x4b4a48), cHide = M.cloth(0x46362a), wraps = [M.red, M.green, M.blue, M.brass, cRed, M.cream];
@@ -354,14 +354,35 @@ function buildWorld(scene, renderer, low, weak) {
     scene.traverse(o => { if (o.isMesh && !o.isInstancedMesh && o.castShadow) { b.setFromObject(o); b.getBoundingSphere(s); if (s.radius < (low ? 0.42 : 0.27)) o.castShadow = false; } }); }
 
   // Snow in the air
-  const SN = weak ? 500 : low ? 900 : 2200, sp = new Float32Array(SN * 3); for (let i = 0; i < SN * 3; i++) sp[i] = Math.random() * 30; const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
-  W.snowU = { t: { value: 0 }, cam: { value: new THREE.Vector3() }, torch: { value: 1 }, px: { value: 1 } };
+  const SN = weak ? 1700 : low ? 4200 : 10000, sp = new Float32Array(SN * 3); for (let i = 0; i < SN * 3; i++) sp[i] = Math.random() * 24; const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+  // blow: how far the wind has carried the air so far. lp and lc: the nearest coloured lights, which tint the flakes passing them.
+  const v4s = () => [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, 0, 1)), GLOW = `uniform vec4 lp[4];uniform vec4 lc[4];vec3 glow(vec3 p){vec3 s=vec3(0.);for(int i=0;i<4;i++){float q=length(p-lp[i].xyz)/lp[i].w;s+=lc[i].rgb*max(0.,1.-q)/(1.+q*q*14.);}return s;}`;
+  W.snowU = { blow: { value: new THREE.Vector3() }, gust: { value: 0 }, lp: { value: v4s() }, lc: { value: v4s() }, t: { value: 0 }, cam: { value: new THREE.Vector3() }, torch: { value: 1 }, px: { value: 1 } };
   const snow = new THREE.Points(sg, new THREE.ShaderMaterial({ uniforms: W.snowU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: `uniform float t,torch,px;uniform vec3 cam;varying float a;void main(){vec3 p=position;p.x+=sin(t*.6+position.y)*.7+t*.5;p.z+=cos(t*.5+position.x)*.6;p.y-=t*(1.1+fract(position.x)*.8);
-      p=mod(p-cam+15.,30.)-15.+cam;vec4 v=viewMatrix*vec4(p,1.);float d=-v.z;float ang=length(v.xy)/max(d,.01);
-      a=(.10+torch*1.1*smoothstep(.62,.15,ang)/(1.+d*.22))*smoothstep(15.,9.,length(v.xyz));gl_Position=projectionMatrix*v;gl_PointSize=clamp(px*(.018+fract(position.z)*.016)/max(d,.3),1.,14.);}`,
-    fragmentShader: 'varying float a;void main(){float r=length(gl_PointCoord-.5);gl_FragColor=vec4(vec3(.8,.88,1.)*a*smoothstep(.5,.1,r),1.);}' }));
-  scene.add(snow);
+    vertexShader: `uniform float t,torch,px,gust;uniform vec3 cam,blow;varying vec3 a;${GLOW}void main(){vec3 p=position;float w=1.+gust*1.6;p.x+=sin(t*.6+position.y)*.7*w;p.z+=cos(t*.5+position.x)*.6*w;p.y+=sin(t*2.3+position.z*3.)*.35*gust-t*(1.1+fract(position.x)*.9);p+=blow;
+      p=mod(p-cam+12.,24.)-12.+cam;vec4 v=viewMatrix*vec4(p,1.);float d=-v.z;float ang=length(v.xy)/max(d,.01);
+      a=(vec3(.8,.88,1.)*(.4+gust*.25+torch*1.5*smoothstep(.62,.15,ang)/(1.+d*.22))+glow(p))*smoothstep(12.,7.5,length(v.xyz))*smoothstep(.15,.7,d);gl_Position=projectionMatrix*v;gl_PointSize=clamp(px*(.026+pow(fract(position.z),3.)*.034)/max(d,.35),1.2,px*.035);}`,
+    fragmentShader: 'varying vec3 a;void main(){float r=length(gl_PointCoord-.5);gl_FragColor=vec4(a*smoothstep(.5,.1,r),1.);}' }));
+  snow.frustumCulled = false; scene.add(snow);
+
+  // Loose snow torn off the ground by a gust: fine grains, and a few wide soft veils among them
+  const DN = weak ? 260 : low ? 620 : 1300, dP = new Float32Array(DN * 3), dA = new Float32Array(DN * 2), dg = new THREE.BufferGeometry(), aP = new THREE.BufferAttribute(dP, 3), aA = new THREE.BufferAttribute(dA, 2); aP.usage = aA.usage = THREE.DynamicDrawUsage; dg.setAttribute('position', aP); dg.setAttribute('look', aA);
+  const drift2 = new THREE.Points(dg, new THREE.ShaderMaterial({ uniforms: W.snowU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `uniform float torch,px;attribute vec2 look;varying vec3 a;varying float soft;${GLOW}void main(){vec4 v=viewMatrix*vec4(position,1.);float d=-v.z,ang=length(v.xy)/max(d,.01);soft=step(.3,look.x);
+      a=(vec3(.62,.74,1.)*(.5+torch*1.5*smoothstep(.66,.12,ang)/(1.+d*.12))+glow(position)*1.6)*look.y*mix(1.,.13,soft)*smoothstep(.2,mix(.8,2.4,soft),d);gl_Position=projectionMatrix*v;gl_PointSize=clamp(px*look.x/max(d,.3),1.,px*.7);if(look.y<.004)gl_Position=vec4(2.,2.,2.,1.);}`,
+    fragmentShader: 'varying vec3 a;varying float soft;void main(){vec2 c=gl_PointCoord-.5;c.y*=1.+soft*.8;float r=length(c)*2.;float k=max(0.,1.-r);gl_FragColor=vec4(a*mix(min(1.,k*1.6),k*k*(3.-2.*k),soft),1.);}' }));
+  drift2.frustumCulled = false; drift2.visible = false; scene.add(drift2);
+  const bits = Array.from({ length: DN }, (_, i) => ({ t: 9, life: 1, x: 0, z: 0, h: 0, up: 0, k: 1, veil: i % 6 === 0, s: 0, ph: Math.random() * 6.28 }));
+  W.spindrift = (dt, wx, wz, g, cx, cz) => {
+    const l = Math.hypot(wx, wz) || 1, ux = wx / l, uz = wz / l; let live = 0;
+    for (let i = 0; i < DN; i++) { const b = bits[i]; b.t += dt / b.life;
+      if (b.t >= 1) { dA[i * 2 + 1] = 0; if (Math.random() > g * dt * 2.6) continue;
+        // Lifts off around the player, more of it upwind so that it blows past
+        const a = Math.random() * 6.283, r = 1 + Math.sqrt(Math.random()) * 11, back = Math.random() * 7; b.x = cx + Math.cos(a) * r - ux * back; b.z = cz + Math.sin(a) * r - uz * back; b.t = 0; b.life = 0.9 + Math.random() * 1.5; b.h = 0.02 + Math.random() * 0.12; b.up = (b.veil ? 0.25 : 0.35) + Math.random() ** 2 * 1.5; b.k = 0.55 + Math.random() * 0.6; b.s = b.veil ? 0.9 + Math.random() * 1.3 : 0.02 + Math.random() ** 2 * 0.045; if (packed(b.x, b.z) && Math.random() < 0.35) { b.t = 9; continue; } }
+      live++; const q = b.t, sw = Math.sin(q * 9 + b.ph) * 0.9; b.x += (wx * b.k - uz * sw) * dt; b.z += (wz * b.k + ux * sw) * dt; b.h = Math.max(0.03, b.h + (b.up * (1 - q * 1.5) + Math.sin(q * 14 + b.ph) * 0.4) * dt);
+      dP[i * 3] = b.x; dP[i * 3 + 1] = groundY(b.x, b.z) + b.h + (b.veil ? b.s * 0.22 : 0); dP[i * 3 + 2] = b.z; dA[i * 2] = b.s * (b.veil ? 0.7 + q * 0.7 : 1); dA[i * 2 + 1] = Math.min(1, q * 7) * Math.min(1, (1 - q) * 2.4) * (0.45 + g * 0.55); }
+    drift2.visible = live > 0; aP.needsUpdate = aA.needsUpdate = true;
+  };
 
   // Footprints: a ring buffer of dark ovals, laid along the slope
   const PR = 420, fpMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, map: canvasTex(32, 64, g => { const q = (x, y, a, b) => { g.fillStyle = 'rgba(16,24,38,.9)'; g.beginPath(); g.ellipse(x, y, a, b, 0, 0, 7); g.fill(); }; q(16, 20, 10, 17); q(16, 50, 8, 10); }) });

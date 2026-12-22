@@ -410,14 +410,11 @@ const Game = {};
   function toMenu() {
     state = "menu";
     show("menu");
-    {
-      const m = menuAt(2.6, 0, 9.4);
-      S.place(m[0], m[2], 0.44);
-    }
     S.speed = 0;
+    card(cardN + 1);
+    moonAt.x = 999;
     S.state = "patrol";
     threat = 0;
-    fade = fadeTo = 0;
     items.forEach((i) => i.g.visible = false);
     watchers.forEach((w) => w.g.visible = false);
     status();
@@ -433,6 +430,8 @@ const Game = {};
     lock();
     fade = 1;
     fadeTo = 0;
+    cam.clearViewOffset();
+    resize();
     $("view").focus();
     script = [[1.2, "Keys, battery, gas can. They have to be somewhere on this farm."], [6.5, touch ? "The big lit tree marks the middle. Tap Map to see the rest." : "The big lit tree marks the middle. Press M for the farm map."], [13, "Sleigh bells. In the dark. That is fine. That is probably fine."]];
   }
@@ -1132,24 +1131,48 @@ const Game = {};
     }
   }
   const tmp = new THREE.Vector3(), RED = new THREE.Color(16717061);
-  const menuAt = (a, h, b) => {
-    const c = Math.cos(0.56), q = Math.sin(0.56), x = BIG.x + a * c + b * q, z = BIG.z - a * q + b * c;
+  const CARDS = [
+    { at: "big", eye: [1, 1.15, 13.2], look: [0.9, 2.9, 0], torch: [5.6, 0.6, 12.2], aim: [2.6, 1, 5], tall: 1.5 },
+    { at: "shop", eye: [6.4, 1.3, 5.6], look: [0.4, 1.9, 0], torch: [6, 1, 7], aim: [0.4, 1.2, 0], tall: 0.6 },
+    { at: "sleigh", eye: [-2.4, 1.2, 6.6], look: [0, 1.5, -2], torch: [-4, 1.6, 6], aim: [0, 1, -1.5], tall: 1 },
+    { at: "fire", eye: [4.7, 1.3, 6.8], look: [0, 1, 0], torch: [6, 1.6, 5], aim: [0, 0.6, 0], tall: 0.6 },
+    { at: "snowmen", eye: [5.9, 1.3, 4.9], look: [-0.4, 1, 0], torch: [6.4, 0.5, 4.2], aim: [0, 1, 0], tall: 0.3, lit: 22 },
+    { at: "gate", eye: [-3, 1.45, -18.6], look: [0.1, 1.5, -11], torch: [-4.4, 1, -19], aim: [0, 1, -13], tall: 0.8, lit: 90 }
+  ];
+  const SPOT = { big: { ...BIG, ry: 0.56 }, gate: { ...GATE, ry: 0 } };
+  const cardAt = (c, [a, h, b]) => {
+    const p = SPOT[c.at] || PLACE[c.at], q = Math.cos(p.ry), s = Math.sin(p.ry), x = p.x + a * q + b * s, z = p.z - a * s + b * q;
     return [x, groundY(x, z) + h, z];
   };
+  let cardN = store.get("card"), cardT = 0;
+  if (typeof cardN !== "number") cardN = Math.random() * CARDS.length | 0;
+  function card(n) {
+    cardN = n % CARDS.length;
+    cardT = 0;
+    store.set("card", cardN);
+    fade = 1;
+    fadeTo = 0;
+  }
   function place(dt, t) {
     let ty = 0;
     torch.visible = true;
     if (state === "menu" || state === "load") {
-      const wide = cam.aspect > 1.05;
-      cam.position.set(...menuAt(Math.sin(t * 0.13) * 0.25 + (wide ? 1 : 1.7), 1.15, wide ? 13.2 : 14.4));
-      cam.lookAt(...menuAt(wide ? 0.9 : 1.4, wide ? 2.35 : 0.1, 6));
-      S.animate(dt);
+      cardT += dt;
+      if (cardT > 15 && !calm) fadeTo = 1;
+      if (cardT > 16.6 && !calm) card(cardN + 1);
+      const c = CARDS[cardN], wide = innerWidth > 640 && cam.aspect > 1.05, [ex, ey, ez] = c.eye, [lx, ly, lz] = c.look, back = wide ? 0 : c.tall, dl = Math.hypot(ex - lx, ez - lz), slide = calm ? 0 : (cardT - 8) * 0.055;
+      cam.position.set(...cardAt(c, [ex + (ex - lx) / dl * back + (ez - lz) / dl * slide, ey, ez + (ez - lz) / dl * back - (ex - lx) / dl * slide]));
+      cam.lookAt(...cardAt(c, c.look));
       P.x = cam.position.x;
       P.z = cam.position.z;
-      torch.position.set(...menuAt(5.6, 0.6, 12.2));
-      torchTarget.position.set(...menuAt(2.6, 1.75, 9.2));
-      torch.intensity = 9;
+      P.yaw = cam.rotation.y;
+      cam.setViewOffset(innerWidth, innerHeight, wide ? -innerWidth * (innerWidth < 900 ? 0.31 : 0.2) : 0, wide ? 0 : innerHeight * (innerHeight < 620 ? 0.29 : 0.2), innerWidth, innerHeight);
+      torch.position.set(...cardAt(c, c.torch));
+      torchTarget.position.set(...cardAt(c, c.aim));
+      torch.intensity = c.lit || 9;
       threat = lerp(threat, 0, 0.05);
+      S.root.position.set(0, -40, 0);
+      if (c.at === "snowmen") for (const s of W.snowmen) s.g.rotation.y = Math.atan2(cam.position.x - s.x, cam.position.z - s.z);
     } else if (state === "play" || state === "pause" || state === "end") {
       if (state !== "end") {
         const bob = calm ? 0 : Math.min(1, (P.speed || 0) / 3) * (P.crouch ? 0.4 : 1);
@@ -1250,6 +1273,7 @@ const Game = {};
     moon.target.position.set(x, y, z);
     moon.position.set(x - 38, y + 62, z - 50);
   };
+  const home = () => state === "menu" || state === "load";
   function lights(dt, t) {
     const cx = cam.position.x, cz = cam.position.z, l = W.lights.map((o) => [Math.hypot(o.x - cx, o.z - cz), o]).sort((a, b) => a[0] - b[0]);
     const hunt = clamp((threat - 0.5) * 2.2, 0, 1), edge2 = l[pool.length][0];
@@ -1269,11 +1293,11 @@ const Game = {};
     W.star.rotation.y = t * 0.25;
     const sy = groundY(S.root.position.x, S.root.position.z);
     santaLight.position.set(S.root.position.x + Math.sin(S.yaw) * 0.7, sy + 1.5, S.root.position.z + Math.cos(S.yaw) * 0.7);
-    santaLight.intensity = state === "caught" ? 0.5 : 2.2 + S.pose * 3;
+    santaLight.intensity = state === "caught" ? 0.5 : home() ? 0 : 2.2 + S.pose * 3;
     {
       const sx = S.root.position.x, sz = S.root.position.z, a = S.root.rotation.y + 2.5;
       santaRim.position.set(sx + Math.sin(a) * 0.9, sy + 2.1, sz + Math.cos(a) * 0.9);
-      santaRim.intensity = state === "caught" ? 3 : 5;
+      santaRim.intensity = state === "caught" ? 3 : home() ? 0 : 5;
     }
     for (const q of W.cull) {
       const dx = q.x === null ? 0 : q.x - cx, dz = q.z === null ? 0 : q.z - cz;
@@ -1307,6 +1331,8 @@ const Game = {};
       p.s.visible = k < 1;
       if (k < 1) {
         p.s.position.addScaledVector(p.v, dt);
+        p.s.position.x += air.x * air.g * 0.4 * dt;
+        p.s.position.z += air.z * air.g * 0.4 * dt;
         p.v.multiplyScalar(1 - dt * 1.6);
         p.s.scale.setScalar(0.12 + k * 0.5);
         p.s.material.opacity = 0.2 * Math.sin(Math.PI * Math.sqrt(k));
@@ -1319,6 +1345,14 @@ const Game = {};
     W.wind.value = t;
     W.snowU.t.value = t;
     W.snowU.cam.value.copy(cam.position);
+    {
+      const n = W.snowU;
+      for (let i = 0; i < 4 && i < pool.length; i++) {
+        const p = pool[i], k = Math.min(0.5, p.intensity * 0.018);
+        n.lp.value[i].set(p.position.x, p.position.y, p.position.z, Math.max(1, p.distance * 0.75));
+        n.lc.value[i].set(p.color.r * k, p.color.g * k, p.color.b * k, 1);
+      }
+    }
     W.snowU.torch.value = torch.intensity > 1 ? state === "escape" ? 0.7 : flick : 0;
     W.sky.position.copy(cam.position);
     W.flames.forEach((f, i) => {
@@ -1327,7 +1361,7 @@ const Game = {};
       f.scale.set(0.75 * (1 - u * 0.75), 1.15 * (1 - u * 0.6), 1);
       f.material.opacity = Math.min(1, u * 6) * (1 - u) * 0.9;
     });
-    W.swing.rotation.z = Math.sin(t * 0.8) * 0.06;
+    W.swing.rotation.z = Math.sin(t * 0.8) * 0.06 + Math.sin(t * 2.6) * 0.2 * air.g;
     W.nose.material.color.setRGB(2.6 + Math.sin(t * 2) * 0.8, 0.2, 0.1);
     items.forEach((i) => {
       const h = i.g.userData.halo;
@@ -1533,7 +1567,38 @@ const Game = {};
       }
     }
   }
+  const air = { g: 0, wait: 7, t: 0, len: 0, max: 0, dir: 0.4, x: 0.5, z: 0, said: 0 };
+  function weather(dt) {
+    if (air.len) {
+      air.t += dt;
+      if (air.t > air.len) {
+        air.len = 0;
+        air.wait = 9 + Math.random() * 15;
+      }
+    } else if ((air.wait -= dt) < 0) {
+      air.t = 0;
+      air.len = 4.5 + Math.random() * 4;
+      air.max = (0.6 + Math.random() * 0.4) * (calm ? 0.45 : 1);
+      air.dir += (Math.random() - 0.5) * 2.4;
+      if (state === "play" && air.max > 0.7 && capT <= 0) caption("The wind gusts", P.x - Math.cos(air.dir) * 9, P.z - Math.sin(air.dir) * 9);
+    }
+    const env = air.len ? smooth(0, 1.1, air.t) * (1 - smooth(air.len - 2.4, air.len, air.t)) : 0, g = air.g = air.max * env * (0.8 + 0.2 * Math.sin(total * 3.1) * Math.sin(total * 1.7)), c = Math.cos(air.dir), q = Math.sin(air.dir), v = 0.5 + g * 7.5;
+    air.x = c * v;
+    air.z = q * v;
+    const b = W.snowU.blow.value;
+    b.x = (b.x + air.x * dt) % 24;
+    b.z = (b.z + air.z * dt) % 24;
+    W.snowU.gust.value = g;
+    W.wind.gust.value.set(c, q, g);
+    W.spindrift(dt, air.x, air.z, g, cam.position.x, cam.position.z);
+    if (state === "play") scene.fog.density = 0.049 * (1 + g * 0.35);
+    if (Math.abs(g - air.said) > 0.03 || g === 0 && air.said) {
+      air.said = g;
+      Sound.gust(g, -Math.cos(air.dir) * Math.cos(P.yaw) + Math.sin(air.dir) * Math.sin(P.yaw));
+    }
+  }
   function frame(dt) {
+    if (state !== "pause") weather(dt);
     total += dt;
     if (state === "play") for (let left = dt; left > 1e-5 && state === "play"; left -= 0.034) stepPlay(Math.min(left, 0.034));
     else if (state !== "pause") stepShards(dt);
@@ -1562,7 +1627,7 @@ const Game = {};
     if (state !== "end" || fade < 0.99) post.draw();
     if (state === "play") tune(raw);
   }
-  Object.defineProperties(Game, Object.getOwnPropertyDescriptors({ start, frame, keys, draw: () => post.draw(), use, toss, get state() {
+  Object.defineProperties(Game, Object.getOwnPropertyDescriptors({ air, toMenu, card, start, frame, keys, draw: () => post.draw(), use, toss, get state() {
     return state;
   }, get items() {
     return items;

@@ -1,7 +1,7 @@
 // Every sound in the game is synthesised here with Web Audio. No audio files.
 const Sound = (() => {
   let ctx = null, master, wet, noiseBuf, volume = 0.8;
-  let wind, box, boxPan, chase, breath;
+  let wind, howl, box, boxPan, chase, breath;
   const ear = { x: 0, z: 0, yaw: 0 };
   const rnd = (a, b) => a + Math.random() * (b - a);
   const midi = n => 440 * Math.pow(2, (n - 69) / 12);
@@ -41,6 +41,7 @@ const Sound = (() => {
       n.connect(bp); bp.connect(gg); gg.connect(wind);
     }
     wind.gain.linearRampToValueAtTime(0.32, ctx.currentTime + 3);
+    { const n = loopNoise(), hiss = loopNoise(), bp = ctx.createBiquadFilter(), hp = ctx.createBiquadFilter(), a = ctx.createGain(), b = ctx.createGain(), p = pan(0); bp.type = 'bandpass'; bp.Q.value = 11; bp.frequency.value = 420; hp.type = 'bandpass'; hp.Q.value = 0.6; hp.frequency.value = 3400; a.gain.value = b.gain.value = 0; n.connect(bp); bp.connect(a); a.connect(p); hiss.connect(hp); hp.connect(b); b.connect(p); p.connect(master); howl = { bp, a, b, p }; }
 
     box = ctx.createGain(); box.gain.value = 0;
     boxPan = pan(0); box.connect(boxPan); boxPan.connect(master);
@@ -104,6 +105,11 @@ const Sound = (() => {
       burst(o, t, 'bandpass', packed ? rnd(900, 1200) : rnd(1700, 2500), 0.9, 0.012, 0.9, 0.09);
       burst(o, t + 0.05, 'highpass', 3200, 0.6, 0.02, packed ? 0.2 : 0.55, 0.12);
       tone(o, t, 'sine', packed ? 95 : 70, 0.005, 0.5, 0.08, 45);
+    },
+    // A gust: the wind swells, whistles, and hisses with loose snow. side is where it comes from, -1 to 1.
+    gust(g, side) {
+      if (!ctx || !howl) return; const t = ctx.currentTime, k = 0.18;
+      wind.gain.cancelScheduledValues(t); wind.gain.setTargetAtTime(0.32 + g * 0.62, t, k); howl.a.gain.setTargetAtTime(g * g * 0.5, t, k); howl.b.gain.setTargetAtTime(g * 0.05, t, k); howl.bp.frequency.setTargetAtTime(330 + g * 330, t, 0.35); if (howl.p.pan) howl.p.pan.setTargetAtTime(side * 0.6, t, 0.3);
     },
     rustle(x, z, loud = 1) {
       if (!ctx) return;
