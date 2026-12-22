@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cut your own</title>
+<meta name="claude:search" content="A campy first-person 3D horror comedy game set at night on a hilly, snowed-in Christmas tree farm. The player sneaks along winding trails between close-packed pines with a torch, finds three truck parts and drives out through the gate while a deranged Santa with an axe hunts by sight, sound and footprints. Lurid B-movie colour: neon signs, candy cane arches, pink and green floodlit mist, tattletale elves and nutcrackers. Survival horror, stealth, Slender-style chase game. Keyboard and mouse or touch.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700&family=Mountains+of+Christmas:wght@700&display=swap">
+<style>
+:root{color-scheme:dark;--night:#060d0f;--snow:#e6edf1;--dim:#a9b8bf;--berry:#c8231c;--spruce:#12302a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--night);color:var(--snow);font:500 17px/1.45 "Alegreya Sans",system-ui,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+#view{position:fixed;top:0;left:0;width:100%;height:100%;display:block;touch-action:none;outline:0}
+h1,h2{font-family:"Mountains of Christmas",Georgia,serif;font-weight:700;line-height:1;margin:0;text-wrap:balance}
+p{margin:0}
+[hidden]{display:none!important}
+button{font:700 18px/1.15 "Alegreya Sans",system-ui,sans-serif;color:var(--snow);background:var(--spruce);border:0;border-radius:4px;min-height:48px;padding:10px 20px;cursor:pointer;text-align:left}
+button small{display:block;font-weight:500;font-size:15px;color:#cbd6da}
+button:hover:not(:disabled){filter:brightness(1.25)}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.go{background:var(--berry)}.go small{color:#ffe1dc}
+.screen{position:fixed;top:0;right:0;bottom:0;left:0;overflow-y:auto;display:grid;align-items:center;z-index:5}
+.panel{width:min(540px,100%);padding:28px 5vw}
+#menu{background:linear-gradient(90deg,rgba(4,9,11,.94),rgba(4,9,11,.72) 40%,rgba(4,9,11,0) 72%)}
+#menu h1{font-size:64px;font-size:clamp(54px,11vw,92px);line-height:.86;margin-bottom:16px;text-shadow:0 3px 0 #5e0e0a}
+.lede{font-size:18px;color:#d3dde1}
+.row{display:flex;flex-wrap:wrap;margin:15px -5px}
+.row button{flex:1 1 160px;margin:5px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;margin:0 0 14px;font-size:16px}
+dt{font-weight:700}dd{margin:0;color:var(--dim)}
+.note{font-size:15px;color:var(--dim)}
+#pause,#end{background:rgba(4,9,11,.82)}
+#pause .panel,#end .panel{margin:0 auto}
+#pause h2,#end h2{font-size:52px;margin-bottom:12px}
+label{display:grid;grid-template-columns:130px 1fr;align-items:center;gap:12px;min-height:44px}
+label.tick{grid-template-columns:24px 1fr}
+input[type=range]{width:100%;accent-color:var(--berry);height:32px}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--berry);margin:0}
+#hud{position:fixed;top:0;right:0;bottom:0;left:0;pointer-events:none;z-index:3}
+#dot{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px;border-radius:50%;background:rgba(230,237,241,.55)}
+#parts{position:absolute;left:16px;top:14px;display:flex}
+#parts svg{margin-right:8px;width:38px;height:38px;fill:none;stroke:#9db0b8;stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round;opacity:.45}
+#parts svg.got{opacity:1;stroke:#ffd58a;fill:rgba(255,200,110,.2)}
+#balls{position:absolute;right:16px;top:14px;display:flex}
+#balls i{margin-left:6px;width:20px;height:20px;border-radius:50%;background:radial-gradient(circle at 34% 30%,#ffb7ae,#cf2a20 45%,#5d0d09);box-shadow:0 -5px 0 -7px #d9b25c}
+#say{position:absolute;left:50%;bottom:15%;transform:translateX(-50%);width:min(560px,calc(100% - 32px));text-align:center;font-size:20px;line-height:1.35;text-shadow:0 0 6px #000,0 1px 3px #000;transition:opacity .4s}
+#cap{position:absolute;left:50%;bottom:calc(15% - 40px);transform:translateX(-50%);width:min(560px,calc(100% - 32px));text-align:center;font-size:16px;font-style:italic;color:#c0cdd3;text-shadow:0 0 5px #000,0 1px 2px #000;transition:opacity .4s}
+#use{position:absolute;left:50%;top:57%;transform:translateX(-50%);width:min(520px,calc(100% - 32px));font-weight:700;text-shadow:0 0 6px #000,0 1px 3px #000;text-align:center}
+#use i{display:block;height:6px;width:190px;margin:8px auto 0;background:rgba(0,0,0,.6);border-radius:3px;overflow:hidden}
+#use i b{display:block;height:100%;width:0;background:#ffd58a}
+#lungs{position:absolute;left:50%;bottom:22px;width:180px;height:4px;margin-left:-90px;background:rgba(0,0,0,.45);border-radius:2px;opacity:0;transition:opacity .3s}
+#lungs b{display:block;height:100%;width:100%;background:var(--snow);border-radius:2px;margin:0 auto}
+#eye{position:absolute;left:50%;top:14px;width:52px;height:30px;margin-left:-26px;opacity:0;transition:opacity .2s}
+#map{position:absolute;top:0;right:0;bottom:0;left:0;display:grid;place-items:center;background:rgba(0,0,0,.35)}
+#map canvas{width:min(92vw,78vh,600px);height:auto;transform:rotate(-2deg);box-shadow:0 14px 40px #000}
+#touch{position:fixed;top:0;right:0;bottom:0;left:0;z-index:4;pointer-events:none}
+#touch button{position:absolute;pointer-events:auto;touch-action:none;min-height:0;width:66px;height:66px;border-radius:50%;padding:0;text-align:center;font-size:15px;background:rgba(18,48,42,.7);border:2px solid rgba(230,237,241,.3)}
+#touch button.on{background:var(--berry)}
+#stick{position:absolute;width:112px;height:112px;margin:-56px;border-radius:50%;border:2px solid rgba(230,237,241,.35);display:none}
+#stick i{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px;border-radius:50%;background:rgba(230,237,241,.4)}
+#slam{position:fixed;left:50%;top:30%;z-index:4;pointer-events:none;width:100%;text-align:center;font:700 13vw/.9 "Mountains of Christmas",Georgia,serif;color:#ffe9b8;-webkit-text-stroke:3px #a30f0c;paint-order:stroke fill;text-shadow:0 .06em 0 #4a0504,0 .1em .3em #000;transform:translate(-50%,-50%) rotate(-6deg)}
+@supports(width:clamp(1px,2px,3px)){.panel{padding:28px clamp(18px,5vw,56px)}#slam{font-size:clamp(52px,13vw,150px);-webkit-text-stroke-width:clamp(2px,.4vw,5px)}}
+#lost{position:fixed;left:0;right:0;top:0;z-index:9;padding:14px 18px;background:var(--berry);text-align:center}
+#slam.on{animation:slam .32s cubic-bezier(.2,1.5,.4,1) both}#slam.off{opacity:0;transition:opacity .35s}
+@keyframes slam{from{opacity:0;transform:translate(-50%,-50%) rotate(5deg) scale(2.4)}to{opacity:1;transform:translate(-50%,-50%) rotate(-6deg) scale(1)}}
+@media(prefers-reduced-motion:reduce){#slam.on{animation:none}}
+#fade{position:fixed;top:0;right:0;bottom:0;left:0;background:#000;opacity:0;pointer-events:none;z-index:4}
+@media(max-width:640px){#menu{align-items:end;background:linear-gradient(0deg,rgba(4,9,11,.96) 42%,rgba(4,9,11,0) 74%)}#menu .panel{padding-top:20px;padding-bottom:28px}#menu .lede{font-size:17px}.keys{display:none}#say{top:164px;bottom:auto;font-size:18px}#cap{top:136px;bottom:auto}#use{top:54%}}
+@media(max-width:640px) and (pointer:coarse){#use{width:calc(100% - 184px)}}
+@media(max-height:480px) and (pointer:coarse){#t-light,#t-map,#t-pause{top:42px!important}#touch #t-light,#touch #t-map,#touch #t-pause{width:58px;height:58px}#t-use{right:96px!important;bottom:112px!important}#say,#use,#cap{width:calc(100% - 384px)}#say{font-size:17px}}
+@media(pointer:coarse){.keys{display:none}}
+@media(max-height:640px){#menu h1{font-size:50px;margin-bottom:10px}.row{margin:7px -5px}.lede{font-size:16px}dl{font-size:15px;gap:0 12px;margin-bottom:8px}}
+</style>
+</head>
+<body>
+<canvas id="view" tabindex="0" aria-label="Game view"></canvas>
+
+<div id="hud" hidden>
+  <div id="dot"></div>
+  <div id="parts" aria-label="Truck parts found"></div>
+  <div id="balls" aria-label="Ornaments to throw"></div>
+  <svg id="eye" viewBox="0 0 52 30" aria-hidden="true"><path d="M2 15Q26-9 50 15Q26 39 2 15Z" fill="rgba(0,0,0,.5)" stroke="#e6edf1" stroke-width="2"/><circle id="pupil" cx="26" cy="15" r="3" fill="#c8231c"/></svg>
+  <div id="use" hidden><span></span><i><b></b></i></div>
+  <div id="say" role="status"></div>
+  <div id="cap"></div>
+  <div id="lungs"><b></b></div>
+  <div id="map" hidden><canvas id="paper" width="900" height="900"></canvas></div>
+</div>
+
+<div id="touch" hidden>
+  <div id="stick"><i></i></div>
+  <button id="t-run" style="right:18px;bottom:112px">Run</button>
+  <button id="t-use" style="right:18px;bottom:190px">Use</button>
+  <button id="t-throw" style="right:96px;bottom:34px">Throw</button>
+  <button id="t-duck" style="right:18px;bottom:34px">Duck</button>
+  <button id="t-light" style="right:18px;top:64px">Torch</button>
+  <button id="t-map" style="right:92px;top:64px">Map</button>
+  <button id="t-pause" style="right:166px;top:64px">Pause</button>
+</div>
+<div id="slam" class="off" aria-hidden="true"></div>
+<div id="fade"></div>
+<p id="lost" role="alert" hidden>This device ran out of room for the picture. Reload the page to carry on.</p>
+
+<main id="menu" class="screen">
+  <div class="panel">
+    <h1>Cut your own</h1>
+    <p class="lede">Kringle's tree farm closed three winters ago, on account of the incidents. You only wanted a nice fir. Now the gate is chained, your truck is in pieces and a man in red is offering a trim. Find the keys, the battery and the gas can. Then drive.</p>
+    <div class="row">
+      <button id="nice" disabled>Nice<small>He is slower, and forgets</small></button>
+      <button id="naughty" class="go" disabled>Naughty<small>He is on your trail</small></button>
+    </div>
+    <dl class="keys">
+      <dt>W A S D</dt><dd>Walk. Hold Shift to run, C to crouch</dd>
+      <dt>Mouse</dt><dd>Look. Click to throw an ornament</dd>
+      <dt>E</dt><dd>Take or use</dd>
+      <dt>F, M, Esc</dt><dd>Torch, farm map, pause</dd>
+    </dl>
+    <p class="note" id="status">Planting trees…</p>
+  </div>
+</main>
+
+<section id="pause" class="screen" hidden>
+  <div class="panel">
+    <h2>Paused</h2>
+    <p class="lede">He leaves tracks in deep snow, and so do you. Packed lanes hold none. Crouch against a tree and he can walk right past. Crouch past the elves, too. They snitch.</p>
+    <div class="row"><button id="resume" class="go">Keep going</button><button id="quit">Give up</button></div>
+    <label for="vol">Volume<input id="vol" type="range" min="0" max="1" step="0.05" value="0.8"></label>
+    <label for="sens">Look speed<input id="sens" type="range" min="0.3" max="2.5" step="0.1" value="1"></label>
+    <label for="bright">Brightness<input id="bright" type="range" min="0.7" max="2.2" step="0.05" value="1.2"></label>
+    <label class="tick" for="caps"><input id="caps" type="checkbox" checked>Describe sounds on screen</label>
+  </div>
+</section>
+
+<section id="end" class="screen" hidden>
+  <div class="panel">
+    <h2 id="end-h"></h2>
+    <p class="lede" id="end-p"></p>
+    <dl id="end-s" style="margin-top:16px"></dl>
+    <div class="row"><button id="again" class="go">Try again</button><button id="home">Back to the title</button></div>
+  </div>
+</section>
+
+<script>
+// Written for any browser: if the game cannot start, say so instead of planting trees for ever.
+window.onerror = function () { var b = document.getElementById('nice'), s = document.getElementById('status'); window.tooOld = true; if (b && b.disabled && s) s.textContent = 'This browser is too old to run the farm. It needs iOS 12 or later, or any recent browser.'; };
+</script>
+<script src="three.min.js"></script>
+<script src="sound.js"></script>
+<script src="terrain.js"></script>
+<script src="craft.js"></script>
+<script src="world.js"></script>
+<script src="santa.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
