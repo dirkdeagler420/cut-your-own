@@ -17,17 +17,16 @@ const Game = {};
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const touch = matchMedia("(pointer: coarse)").matches;
   const opt = { vol: 0.8, sens: 1, bright: 1.2, caps: true, ...store.get("opt", {}) };
-  const LEVEL = {
-    nice: { patrol: 1.9, search: 2.9, chase: 3.9, anger: 0.1, notice: 0.65, memory: 2.2, track: 4, stalk: 0.32, windup: 1.4, stun: 5, balls: 3, watchers: 5 },
-    naughty: { patrol: 2.4, search: 3.4, chase: 4.25, anger: 0.12, notice: 1, memory: 3, track: 12, stalk: 0.55, windup: 1.1, stun: 4, balls: 3, watchers: 8 }
-  };
+  const cfg = { patrol: 2.4, search: 3.4, chase: 4.25, anger: 0.12, notice: 1, memory: 3, track: 12, stalk: 0.55, windup: 1.1, stun: 4 };
+  const FARM = { breath: 5.2, rest: 10, balls: 2, carry: 3, onTrees: 9, watchers: 10, torch: 75, warm: 40, fix: 10, elf: 3.7, elfCool: 18, elfShout: 32, scream: 60 };
   const PARTS = [
     { id: "keys", name: "the keys", icon: '<circle cx="12" cy="19" r="7"/><path d="M19 19h15M28 19v6M33 19v5"/>' },
     { id: "battery", name: "the battery", icon: '<path d="M5 13h28v18H5zM10 13V8h5v5M23 13V8h5v5M10 21h6M22 21h6M25 18v6"/>' },
+    { id: "plugs", name: "the spark plugs", icon: '<path d="M15 4h8v5h-8zM13 9h12v9H13zM10 18h18v6H10zM15 24h8v8h-8zM19 32v3h6"/>' },
     { id: "gas", name: "the gas can", icon: '<path d="M8 13h17l5 6v14H8zM13 13V8h8v5M27 14l6-7M14 20l9 9M23 20l-9 9"/>' }
   ];
   $("parts").innerHTML = PARTS.map((p) => `<svg viewBox="0 0 38 38" id="p-${p.id}"><title>${p.name}</title>${p.icon}</svg>`).join("");
-  let renderer, scene, cam, W, S, post, torch, torchTarget, moon, hemi, santaLight, santaRim, pool, puffs = [], puffT = 1, comic = 0, slamT = 0, tauntT = 6, moonAt = { x: 999, z: 0, t: 0 }, watchers = [], items = [], baubles = [], shots = [], shards = [], state = "load", cfg = LEVEL.nice, level = "nice";
+  let renderer, scene, cam, W, S, post, torch, torchTarget, moon, hemi, santaLight, santaRim, pool, puffs = [], puffT = 1, comic = 0, slamT = 0, tauntT = 6, moonAt = { x: 999, z: 0, t: 0 }, watchers = [], items = [], baubles = [], shots = [], shards = [], state = "load";
   const P = { x: 0, z: 43, yaw: 0, pitch: 0, crouch: false, light: true, lungs: 1, tired: false, time: 0, prints: [], pid: 0, balls: 3, found: 0, eye: 1.65, phase: 0, foot: 1, rest: 0, brushT: 0, spotted: 0, thrown: 0, fix: 0, crankT: 0 };
   Game.P = P;
   const keys = {}, stick = { x: 0, y: 0 };
@@ -211,7 +210,7 @@ const Game = {};
       ghost.head = b.getObjectByName("head");
     }
     const eg = new THREE.SphereGeometry(1, 8, 6);
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < FARM.watchers; i++) {
       const g = new THREE.Group(), t = new THREE.Mesh(W.treeGeo, W.treeMat), m = new THREE.MeshBasicMaterial({ color: 16752688, transparent: true });
       t.castShadow = true;
       t.scale.set(1.02, 0.98, 1.02);
@@ -261,13 +260,13 @@ const Game = {};
     toMenu();
     moonSetup();
     warm();
-    for (const b of ["nice", "naughty"]) $(b).disabled = false;
+    $("begin").disabled = false;
     status();
     requestAnimationFrame(loop);
   }
   function status() {
-    const b = store.get("best", {}), f = (k) => b[k] ? `Best escape on ${k[0].toUpperCase() + k.slice(1)}: ${clock(b[k])}. ` : "";
-    $("status").textContent = f("nice") + f("naughty") + "Contains jump scares. Best with headphones.";
+    const b = store.get("record", 0);
+    $("status").textContent = (b ? `Best escape: ${clock(b)}. ` : "") + "Contains jump scares. Best with headphones.";
   }
   const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
   function cookie() {
@@ -317,6 +316,17 @@ const Game = {};
         k.add(limb([[s * 0.13, 0.285, 0.05], [s * 0.19, 0.33, 0.07], [s * 0.24, 0.2, 0.1], [s * 0.22, 0.03, 0.14]], 0.011, 14, 7), s > 0 ? m(10821656) : c);
       }
     }
+    if (id === "plugs") {
+      const w = m(15328470, { roughness: 0.25 }), l = m(10132124, { metalness: 0.9, roughness: 0.3 }), c = m(9248536, { roughness: 0.8 });
+      k.add(rbox(0.32, 0.05, 0.2, 0.01), c, 0, 0.025, 0);
+      for (let i = 0; i < 4; i++) {
+        k.at(-0.11 + i * 0.073, 0.075, -0.09, 0, 0);
+        k.add(lathe([[0, 0], [9e-3, 0], [9e-3, 0.02], [0.014, 0.025], [0.016, 0.08], [0.014, 0.085], [0.016, 0.09], [0.02, 0.1], [0.02, 0.105]], 14).rotateX(1.5708), w);
+        k.add(lathe([[0.027, 0.1], [0.027, 0.125], [0.016, 0.13], [0.014, 0.17], [0, 0.17]], 6).rotateX(1.5708), l);
+        k.add(limb([[0.012, 0, 0.165], [0.012, 0, 0.187], [-4e-3, 0, 0.187]], 3e-3, 6, 5), l);
+      }
+      k.at();
+    }
     if (id === "gas") {
       const c = std(16777215, { map: W.M.red.map, bumpMap: W.M.red.bumpMap, bumpScale: 1.5, metalness: 0.2 }), d = m(11044396);
       k.add(rbox(0.34, 0.4, 0.16, 0.045), c, 0, 0.2, 0);
@@ -341,7 +351,7 @@ const Game = {};
     return g;
   }
   function reset() {
-    Object.assign(P, { x: GX + 0.4, z: 43.1, gy: groundY(GX + 0.4, 43.1), yaw: 0.22, pitch: 0, crouch: false, light: true, lungs: 1, tired: false, time: 0, prints: [], pid: 0, balls: cfg.balls, found: 0, eye: 1.65, spotted: 0, thrown: 0, fix: 0, crankT: 0 });
+    Object.assign(P, { x: GX + 0.4, z: 43.1, gy: groundY(GX + 0.4, 43.1), yaw: 0.22, pitch: 0, crouch: false, light: true, lungs: 1, tired: false, time: 0, prints: [], pid: 0, balls: FARM.balls, cell: 1, found: 0, eye: 1.65, spotted: 0, thrown: 0, fix: 0, crankT: 0 });
     Object.assign(cam, { near: 0.08 });
     torch.color.set(16772299);
     scene.fog.density = 0.049;
@@ -371,7 +381,7 @@ const Game = {};
     W.tails.color.set(9047304);
     let pick;
     do {
-      pick = [...PLACES].sort(() => Math.random() - 0.5).slice(0, 3);
+      pick = [...PLACES].sort(() => Math.random() - 0.5).slice(0, PARTS.length);
     } while (pick.filter((p) => p.z > 20).length > 1 || pick.every((p) => p.x > -20) || pick.every((p) => p.x < 20));
     items.forEach((it, i) => {
       it.at = pick[i];
@@ -388,6 +398,11 @@ const Game = {};
       return true;
     }).sort(() => Math.random() - 0.5);
     baubles.forEach((b, i) => {
+      if (i >= FARM.onTrees) {
+        b.on = b.m.visible = false;
+        b.x = 999;
+        return;
+      }
       const t = lanes.find((t2) => !baubles.slice(0, i).some((o) => Math.hypot(o.x - t2.x, o.z - t2.z) < 15)) || lanes[i];
       b.x = t.x + t.out[0];
       b.z = t.z + t.out[1];
@@ -399,7 +414,7 @@ const Game = {};
     shots = [];
     shards = [];
     watchers.forEach((w, i) => {
-      w.on = i < cfg.watchers;
+      w.on = i < FARM.watchers;
       w.g.visible = w.on;
       w.t = Math.random() * 3;
       if (w.on) reseat(w, 24);
@@ -440,9 +455,7 @@ const Game = {};
     watchers.forEach((w) => w.g.visible = false);
     status();
   }
-  function start(lv) {
-    level = lv;
-    cfg = LEVEL[lv];
+  function start() {
     Sound.init();
     Sound.setVolume(opt.vol);
     reset();
@@ -454,7 +467,7 @@ const Game = {};
     cam.clearViewOffset();
     resize();
     $("view").focus();
-    script = [[1.2, "Keys, battery, gas can. They have to be somewhere on this farm."], [6.5, touch ? "The big lit tree marks the middle. Tap Map to see the rest." : "The big lit tree marks the middle. Press M for the farm map."], [13, "Sleigh bells. In the dark. That is fine. That is probably fine."]];
+    script = [[1.2, "Keys, battery, spark plugs, gas can. They have to be somewhere on this farm."], [6.5, touch ? "The big lit tree marks the middle. Tap Map to see the rest." : "The big lit tree marks the middle. Press M for the farm map."], [13, "Sleigh bells. In the dark. That is fine. That is probably fine."]];
   }
   function lock() {
     var _a, _b, _c;
@@ -678,15 +691,13 @@ const Game = {};
   }, () => {
     useHeld = false;
   });
-  $("nice").onclick = () => start("nice");
-  $("naughty").onclick = () => start("naughty");
+  $("begin").onclick = $("again").onclick = () => start();
   $("resume").onclick = resume;
   $("quit").onclick = $("home").onclick = () => {
     Sound.resume();
     reset();
     toMenu();
   };
-  $("again").onclick = () => start(level);
   for (const [id, k] of [["vol", "vol"], ["sens", "sens"], ["bright", "bright"]]) {
     $(id).value = opt[k];
     $(id).oninput = () => {
@@ -719,8 +730,27 @@ const Game = {};
     $("t-duck").classList.toggle("on", P.crouch);
   }
   function toggleTorch() {
-    P.light = !P.light;
     Sound.click();
+    if (!P.light && P.cell < 0.15) {
+      say("Nothing. It needs to warm up in your pocket.", 2.5);
+      return;
+    }
+    P.light = !P.light;
+  }
+  function stepTorch(dt) {
+    P.cell = clamp(P.cell + (P.light ? -dt / FARM.torch : dt / FARM.warm), 0, 1);
+    if (P.light && P.cell < 0.3 && !P.coldTip) {
+      P.coldTip = true;
+      say(`The cold is getting into the torch. ${touch ? "Tap Torch" : "Press F"} to rest it.`, 4.5);
+    }
+    if (P.light && P.cell <= 0) {
+      P.light = false;
+      Sound.click();
+      caption("The torch dies");
+    }
+    const c = $("cell");
+    c.style.opacity = P.cell < 0.45 ? 0.9 : 0;
+    c.firstElementChild.style.width = P.cell * 100 + "%";
   }
   function toggleMap() {
     mapOpen = !mapOpen;
@@ -769,7 +799,7 @@ const Game = {};
       if (d < 2.6 && (d < 0.9 || (dx * -Math.sin(P.yaw) + dz * -Math.cos(P.yaw)) / d > 0.55)) return { it, text: "Take " + it.name };
     }
     const tx = clamp(P.x, TRUCK.x - 1, TRUCK.x + 1), tz = clamp(P.z, TRUCK.z - 2.6, TRUCK.z + 2.6);
-    if (Math.hypot(P.x - tx, P.z - tz) < 2) return P.found === 3 ? { truck: true, text: P.fix ? "Hold to start the truck" : "Hold to fix the truck" } : { text: `The truck still needs ${items.filter((i) => !i.taken).map((i) => i.name).join(", ").replace(/, ([^,]*)$/, " and $1")}`, info: true };
+    if (Math.hypot(P.x - tx, P.z - tz) < 2) return P.found === PARTS.length ? { truck: true, text: P.fix ? "Hold to start the truck" : "Hold to fix the truck" } : { text: `The truck still needs ${items.filter((i) => !i.taken).map((i) => i.name).join(", ").replace(/, ([^,]*)$/, " and $1")}`, info: true };
     return null;
   }
   function use() {
@@ -781,12 +811,12 @@ const Game = {};
     P.found++;
     Sound.pickup();
     hud();
-    if (P.found === 3) {
+    if (P.found === PARTS.length) {
       say("That is everything. Get back to the truck, by the south gate.", 5);
       script = [[P.time + 5.5, 'The loudspeaker: "The farm is now closed. The gentleman behind you will see you out."', "spk"]];
     } else {
       say(`You have ${it.name}.`, 3);
-      script = [[P.time + 3.6, P.found === 1 ? 'The loudspeaker: "Clean-up in row nine. Bring the big mop."' : 'The loudspeaker: "Would the customer by the trees please stop looking behind them. It only encourages him."', "spk"]];
+      script = [[P.time + 3.6, ['The loudspeaker: "Clean-up in row nine. Bring the big mop."', 'The loudspeaker: "Would the customer by the trees please stop looking behind them. It only encourages him."', 'The loudspeaker: "Somebody is one item short of a full basket. He has counted the shelves."'][P.found - 1], "spk"]];
     }
     const x = P.x, z = P.z;
     if (S.state === "patrol") {
@@ -835,7 +865,7 @@ const Game = {};
     }
     const moved = Math.hypot(P.x - ox, P.z - oz), sp = moved / Math.max(dt, 1e-4);
     P.speed = sp;
-    P.lungs = run ? Math.max(0, P.lungs - dt / 6.2) : Math.min(1, P.lungs + dt / (P.rest > 0.7 ? 8 : 60));
+    P.lungs = run ? Math.max(0, P.lungs - dt / FARM.breath) : Math.min(1, P.lungs + dt / (P.rest > 0.7 ? FARM.rest : 60));
     P.rest = run ? 0 : P.rest + dt;
     if (P.lungs <= 0) P.tired = true;
     if (P.lungs > 0.28) P.tired = false;
@@ -861,7 +891,7 @@ const Game = {};
       Sound.rustle(P.x, P.z, P.crouch ? 0.35 : 0.9);
     }
     if (fixing) {
-      P.fix += dt / (level === "nice" ? 6.5 : 7.5);
+      P.fix += dt / FARM.fix;
       P.crankT -= dt;
       if (P.crankT < 0) {
         P.crankT = 1.35;
@@ -882,7 +912,7 @@ const Game = {};
       u.lastElementChild.style.display = tg.truck ? "" : "none";
       if (tg.truck) u.querySelector("b").style.width = P.fix * 100 + "%";
     }
-    for (const b of baubles) if (b.on && Math.hypot(b.x - P.x, b.z - P.z) < 1.5 && P.balls < 5) {
+    for (const b of baubles) if (b.on && Math.hypot(b.x - P.x, b.z - P.z) < 1.5 && P.balls < FARM.carry) {
       b.on = b.m.visible = false;
       P.balls++;
       Sound.clink();
@@ -909,7 +939,7 @@ const Game = {};
       if (!w.on) continue;
       const dx = w.x - P.x, dz = w.z - P.z, d = Math.hypot(dx, dz) || 0.01, seen = (dx * f.x + dz * f.z) / d > 0.25 && d < 30;
       w.t -= dt;
-      if (!seen && d < 34 && d > 3.4 && w.t < 0 && P.time > 25) {
+      if (!seen && d < 34 && d > 3.4 && w.t < 0 && P.time > 15) {
         w.t = 1.6 + Math.random() * 2.6;
         const st = Math.min(d - 3, 1.6 + Math.random() * 1.8), a = Math.atan2(-dx, -dz) + (Math.random() - 0.5) * 0.9, x = w.x + Math.sin(a) * st, z = w.z + Math.cos(a) * st;
         if (Nav.costAt(x, z) === 1 && Math.hypot(x - GX, z - 48) > 9 && !watchers.some((o) => o !== w && o.on && Math.hypot(o.x - x, o.z - z) < 2)) {
@@ -933,7 +963,7 @@ const Game = {};
         say("That tree was not there before.", 3);
         caption("The tree screams");
         shake = 0.5;
-        noise(w.x, w.z, 46);
+        noise(w.x, w.z, FARM.scream);
         w.x = 999;
         reseat(w, 34);
         w.t = 8;
@@ -945,12 +975,12 @@ const Game = {};
       const dx = P.x - e.x, dz = P.z - e.z, d = Math.hypot(dx, dz);
       e.cool -= dt;
       e.on = Math.max(0, e.on - dt);
-      if (d < 3.1 && !P.crouch && e.cool < 0 && P.time > 3) {
+      if (d < FARM.elf && !P.crouch && e.cool < 0 && P.time > 3) {
         e.on = 3.4;
-        e.cool = 26;
+        e.cool = FARM.elfCool;
         Sound.elf(e.x, e.z);
         say(['An elf: "Boss! BOSS! We got a browser!"', 'An elf: "Customer in the rows! Customer in the rows!"', 'An elf: "Ooh, he is going to turn you into potpourri!"', `An elf: "Welcome to Kringle's! Please scream for assistance!"`][Math.random() * 4 | 0], 3.4);
-        noise(e.x, e.z, level === "nice" ? 22 : 32);
+        noise(e.x, e.z, FARM.elfShout);
         if (!P.elfTip) {
           P.elfTip = true;
           script.push([P.time + 3.8, "Those elves tell him where you are. Crouch to sneak past them."]);
@@ -1347,14 +1377,13 @@ const Game = {};
     show("end");
     $("end-h").textContent = won ? "Home for Christmas" : ["You got sleighed", "Yule be sorry", "Tree-mendously dead"][Math.random() * 3 | 0];
     $("end-p").textContent = won ? "The farm goes dark in the mirror. There is a present on the passenger seat, and the tag has your name on it. The paper is still wet." : ["He nets you, ties you and stands you up in row nine. Forty dollars, or nearest offer.", "By morning there is one more tree on the lot. It hums when nobody is looking.", "The gift shop has a lovely new wreath. It is wearing your scarf.", "There is a new snowman at the end of the row. It is wearing your boots.", "The elves give your performance a six. Your scream carried nicely."][Math.random() * 5 | 0];
-    const best = store.get("best", {});
+    const best = store.get("record", 0);
     let rec = false;
-    if (won && (!best[level] || P.time < best[level])) {
-      best[level] = P.time;
-      store.set("best", best);
+    if (won && (!best || P.time < best)) {
+      store.set("record", P.time);
       rec = true;
     }
-    const rows = [[won ? "Escaped in" : "Lasted", clock(P.time) + (rec ? ", your best yet" : "")], ["Truck parts", `${P.found} of 3`], ["Times spotted", P.spotted], ["Ornaments thrown", P.thrown]];
+    const rows = [[won ? "Escaped in" : "Lasted", clock(P.time) + (rec ? ", your best yet" : "")], ["Truck parts", `${P.found} of ${PARTS.length}`], ["Times spotted", P.spotted], ["Ornaments thrown", P.thrown]];
     $("end-s").innerHTML = rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("");
     $("again").textContent = won ? "Play again" : "Try again";
     $("again").focus();
@@ -1362,8 +1391,9 @@ const Game = {};
   function stepPlay(dt) {
     stepPlayer(dt);
     if (state !== "play") return;
+    stepTorch(dt);
     S.awake = P.time > 9;
-    if (S.awake) S.think(dt, P, cfg, P.found, events);
+    if (S.awake) S.think(dt, P, cfg, Math.min(3, P.found), events);
     else S.animate(dt);
     if (state !== "play") return;
     tauntT -= dt;
@@ -1485,8 +1515,9 @@ const Game = {};
       tmp.set(cam.position.x + f.x * 10, cam.position.y + f.y * 10 - 0.5, cam.position.z + f.z * 10);
       torchTarget.position.lerp(tmp, torchTarget.position.distanceTo(tmp) > 14 ? 1 : Math.min(1, dt * 14));
       if (near > 0.45 && Math.random() < dt * 5 * near) flick = 0.25;
+      if (state === "play" && P.cell < 0.22 && Math.random() < dt * 3) flick = 0.3;
       flick = lerp(flick, 1, Math.min(1, dt * 9));
-      torch.intensity = P.light && state !== "end" ? 44 * flick * trick.torch : 0;
+      torch.intensity = P.light && state !== "end" ? 44 * flick * trick.torch * (state === "play" ? 0.35 + 0.65 * smooth(0, 0.35, P.cell) : 1) : 0;
     } else if (state === "caught") {
       scene_t += dt;
       const k = clamp(scene_t / 0.22, 0, 1), dx = S.x - P.x, dz = S.z - P.z, d = Math.hypot(dx, dz) || 1, r = lerp(d, 0.78 - clamp(scene_t - 0.65, 0, 0.5) * 0.7, k), ux = dx / d, uz = dz / d;
@@ -2027,7 +2058,7 @@ const Game = {};
     place(dt, total);
     lights(dt, total);
     fade = lerp(fade, fadeTo, Math.min(1, dt * 1.8));
-    $("fade").style.opacity = state === "end" ? P.found === 3 && P.fix >= 1 ? 1 : 1 : fade;
+    $("fade").style.opacity = state === "end" ? 1 : fade;
     Sound.ear.x = cam.position.x;
     Sound.ear.z = cam.position.z;
     Sound.ear.yaw = P.yaw;
@@ -2051,7 +2082,7 @@ const Game = {};
     if (state !== "end" || fade < 0.99) post.draw();
     if (state === "play") tune(raw);
   }
-  Object.defineProperties(Game, Object.getOwnPropertyDescriptors({ veil, get moonAt() {
+  Object.defineProperties(Game, Object.getOwnPropertyDescriptors({ FARM, torch: toggleTorch, veil, get moonAt() {
     return moonAt;
   }, trick, TRICKS, stray, ghost, stopTrick, air, toMenu, card, start, frame, keys, draw: () => post.draw(), use, toss, get state() {
     return state;

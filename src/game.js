@@ -8,18 +8,19 @@ const Game = {};
   const touch = matchMedia('(pointer: coarse)').matches;
   const opt = { vol: 0.8, sens: 1, bright: 1.2, caps: true, ...store.get('opt', {}) };
 
-  const LEVEL = {
-    nice:    { patrol: 1.9, search: 2.9, chase: 3.9, anger: 0.1, notice: 0.65, memory: 2.2, track: 4,  stalk: 0.32, windup: 1.4, stun: 5, balls: 3, watchers: 5 },
-    naughty: { patrol: 2.4, search: 3.4, chase: 4.25, anger: 0.12, notice: 1.0, memory: 3, track: 12, stalk: 0.55, windup: 1.1, stun: 4, balls: 3, watchers: 8 },
-  };
+  // Him: how fast he goes, how quickly he notices, how long he remembers.
+  const cfg = { patrol: 2.4, search: 3.4, chase: 4.25, anger: 0.12, notice: 1.0, memory: 3, track: 12, stalk: 0.55, windup: 1.1, stun: 4 };
+  // Everything else that makes the farm hard. Times in seconds, distances in metres.
+  const FARM = { breath: 5.2, rest: 10, balls: 2, carry: 3, onTrees: 9, watchers: 10, torch: 75, warm: 40, fix: 10, elf: 3.7, elfCool: 18, elfShout: 32, scream: 60 };
   const PARTS = [
     { id: 'keys', name: 'the keys', icon: '<circle cx="12" cy="19" r="7"/><path d="M19 19h15M28 19v6M33 19v5"/>' },
     { id: 'battery', name: 'the battery', icon: '<path d="M5 13h28v18H5zM10 13V8h5v5M23 13V8h5v5M10 21h6M22 21h6M25 18v6"/>' },
+    { id: 'plugs', name: 'the spark plugs', icon: '<path d="M15 4h8v5h-8zM13 9h12v9H13zM10 18h18v6H10zM15 24h8v8h-8zM19 32v3h6"/>' },
     { id: 'gas', name: 'the gas can', icon: '<path d="M8 13h17l5 6v14H8zM13 13V8h8v5M27 14l6-7M14 20l9 9M23 20l-9 9"/>' },
   ];
   $('parts').innerHTML = PARTS.map(p => `<svg viewBox="0 0 38 38" id="p-${p.id}"><title>${p.name}</title>${p.icon}</svg>`).join('');
 
-  let renderer, scene, cam, W, S, post, torch, torchTarget, moon, hemi, santaLight, santaRim, pool, puffs = [], puffT = 1, comic = 0, slamT = 0, tauntT = 6, moonAt = { x: 999, z: 0, t: 0 }, watchers = [], items = [], baubles = [], shots = [], shards = [], state = 'load', cfg = LEVEL.nice, level = 'nice';
+  let renderer, scene, cam, W, S, post, torch, torchTarget, moon, hemi, santaLight, santaRim, pool, puffs = [], puffT = 1, comic = 0, slamT = 0, tauntT = 6, moonAt = { x: 999, z: 0, t: 0 }, watchers = [], items = [], baubles = [], shots = [], shards = [], state = 'load';
   const P = { x: 0, z: 43, yaw: 0, pitch: 0, crouch: false, light: true, lungs: 1, tired: false, time: 0, prints: [], pid: 0, balls: 3, found: 0, eye: 1.65, phase: 0, foot: 1, rest: 0, brushT: 0, spotted: 0, thrown: 0, fix: 0, crankT: 0 };
   Game.P = P;
   const keys = {}, stick = { x: 0, y: 0 };
@@ -92,7 +93,7 @@ const Game = {};
 
     // Trees that move when you look away
     const eg = new THREE.SphereGeometry(1, 8, 6);
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < FARM.watchers; i++) {
       const g = new THREE.Group(), t = new THREE.Mesh(W.treeGeo, W.treeMat), m = new THREE.MeshBasicMaterial({ color: 0xffa030, transparent: true }); t.castShadow = true; t.scale.set(1.02, 0.98, 1.02); g.add(t);
       for (const s of [-1, 1]) { const e = new THREE.Mesh(eg, m); e.position.set(s * 0.14, 1.62, 1.0); e.scale.set(0.045, 0.026, 0.02); e.rotation.z = s * 0.35; g.add(e); }
       g.visible = false; scene.add(g); watchers.push({ g, m, x: 0, z: 0, t: 0, on: false, glow: 0 });
@@ -106,10 +107,10 @@ const Game = {};
       for (let i = 0; i < 5; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, color: 0xaebfd0, transparent: true, opacity: 0, depthWrite: false, fog: false })); scene.add(s); puffs.push({ s, t: 9, v: new THREE.Vector3() }); } }
     Game.info = () => renderer.info; post = makePost(); post.fin.uniforms.bright.value = opt.bright; resize(); addEventListener('resize', resize);
     reset(); toMenu(); moonSetup(); warm();
-    for (const b of ['nice', 'naughty']) $(b).disabled = false;
+    $('begin').disabled = false;
     status(); requestAnimationFrame(loop);
   }
-  function status() { const b = store.get('best', {}), f = k => b[k] ? `Best escape on ${k[0].toUpperCase() + k.slice(1)}: ${clock(b[k])}. ` : ''; $('status').textContent = f('nice') + f('naughty') + 'Contains jump scares. Best with headphones.'; }
+  function status() { const b = store.get('record', 0); $('status').textContent = (b ? `Best escape: ${clock(b)}. ` : '') + 'Contains jump scares. Best with headphones.'; }
   const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
   // What the torch lens throws: a hot centre, a dark ring, scratches.
@@ -120,6 +121,7 @@ const Game = {};
     const k = new Kit(g), m = (c, o) => std(c, o);
     if (id === 'keys') { const y = m(0xb9923c, { metalness: 0.85, roughness: 0.3 }), t = m(0x7d1a16); k.add(new THREE.TorusGeometry(0.07, 0.007, 8, 26).rotateX(1.57), y, 0, 0.02, 0); for (const a of [-0.35, 0.3, 0.8]) { k.at(0, 0.025, 0, 0, a); k.add(lathe([[0.012, -0.004], [0.034, -0.004], [0.036, 0], [0.034, 0.004], [0.012, 0.004]], 18), y, 0.1, 0, 0); k.add(rbox(0.13, 0.007, 0.014, 0.003), y, 0.19, 0, 0); for (let i = 0; i < 4; i++) k.add(rbox(0.012, 0.006, 0.012 + (i % 2) * 0.008, 0.002), y, 0.2 + i * 0.015, 0, 0.01); } k.at(0, 0.02, 0, 0, 2.4).add(rbox(0.14, 0.016, 0.06, 0.012), t, 0.15, 0, 0); k.at(); }
     if (id === 'battery') { const c = m(0x141518, { roughness: 0.4 }), l = m(0x8f8f92, { metalness: 0.85, roughness: 0.4 }); k.add(rbox(0.36, 0.19, 0.2, 0.018), c, 0, 0.1, 0); k.add(rbox(0.37, 0.05, 0.21, 0.014), m(0x8d1f18), 0, 0.215, 0); for (let i = 0; i < 6; i++) k.add(lathe([[0, 0.02], [0.016, 0.018], [0.018, 0]], 12), c, -0.13 + i * 0.052, 0.24, -0.045); for (const s of [-1, 1]) { k.add(lathe([[0, 0.05], [0.014, 0.05], [0.018, 0]], 12), l, s * 0.13, 0.24, 0.05); k.add(limb([[s * 0.13, 0.285, 0.05], [s * 0.19, 0.33, 0.07], [s * 0.24, 0.2, 0.1], [s * 0.22, 0.03, 0.14]], 0.011, 14, 7), s > 0 ? m(0xa52018) : c); } }
+    if (id === 'plugs') { const w = m(0xe9e4d6, { roughness: 0.25 }), l = m(0x9a9a9c, { metalness: 0.9, roughness: 0.3 }), c = m(0x8d1f18, { roughness: 0.8 }); k.add(rbox(0.32, 0.05, 0.2, 0.01), c, 0, 0.025, 0); for (let i = 0; i < 4; i++) { k.at(-0.11 + i * 0.073, 0.075, -0.09, 0, 0); k.add(lathe([[0, 0], [0.009, 0], [0.009, 0.02], [0.014, 0.025], [0.016, 0.08], [0.014, 0.085], [0.016, 0.09], [0.02, 0.1], [0.02, 0.105]], 14).rotateX(1.5708), w); k.add(lathe([[0.027, 0.1], [0.027, 0.125], [0.016, 0.13], [0.014, 0.17], [0, 0.17]], 6).rotateX(1.5708), l); k.add(limb([[0.012, 0, 0.165], [0.012, 0, 0.187], [-0.004, 0, 0.187]], 0.003, 6, 5), l); } k.at(); }
     if (id === 'gas') { const c = std(0xffffff, { map: W.M.red.map, bumpMap: W.M.red.bumpMap, bumpScale: 1.5, metalness: 0.2 }), d = m(0xa8862c); k.add(rbox(0.34, 0.4, 0.16, 0.045), c, 0, 0.2, 0); for (const z of [-0.082, 0.082]) for (const q of [-1, 1]) k.add(limb([[-0.12 * q, 0.07, z], [0, 0.2, z * 1.06], [0.12 * q, 0.33, z]], 0.01, 8, 6), c); for (const z of [-0.045, 0, 0.045]) k.add(limb([[-0.09, 0.39, z], [-0.075, 0.455, z], [0.03, 0.46, z], [0.05, 0.39, z]], 0.011, 12, 7), c); k.add(limb([[0.12, 0.38, 0], [0.15, 0.44, 0], [0.22, 0.5, 0], [0.32, 0.53, 0]], t => 0.024 - t * 0.008, 12, 10), d); k.add(new THREE.TorusGeometry(0.026, 0.008, 6, 14), d, 0.13, 0.415, 0, 1.2, 0.5, 0); }
     k.done();
     const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: canvasTex(64, 64, c => { const q = c.createRadialGradient(32, 32, 0, 32, 32, 32); q.addColorStop(0, 'rgba(255,214,140,.9)'); q.addColorStop(0.3, 'rgba(255,190,100,.25)'); q.addColorStop(1, 'rgba(255,190,100,0)'); c.fillStyle = q; c.fillRect(0, 0, 64, 64); }), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); halo.position.y = 0.2; halo.scale.setScalar(1.1); g.add(halo); g.userData.halo = halo; return g;
@@ -127,16 +129,16 @@ const Game = {};
 
   /* ---------- a new run ---------- */
   function reset() {
-    Object.assign(P, { x: GX + 0.4, z: 43.1, gy: groundY(GX + 0.4, 43.1), yaw: 0.22, pitch: 0, crouch: false, light: true, lungs: 1, tired: false, time: 0, prints: [], pid: 0, balls: cfg.balls, found: 0, eye: 1.65, spotted: 0, thrown: 0, fix: 0, crankT: 0 });
+    Object.assign(P, { x: GX + 0.4, z: 43.1, gy: groundY(GX + 0.4, 43.1), yaw: 0.22, pitch: 0, crouch: false, light: true, lungs: 1, tired: false, time: 0, prints: [], pid: 0, balls: FARM.balls, cell: 1, found: 0, eye: 1.65, spotted: 0, thrown: 0, fix: 0, crankT: 0 });
     Object.assign(cam, { near: 0.08 }); torch.color.set(0xffeccb); scene.fog.density = 0.049; threat = 0; near = 0; shake = 0; comic = 0; tauntT = 14; moonAt.x = 999; $('slam').className = 'off'; W.elves.forEach(e => { e.on = 0; e.cool = 0; }); mapOpen = false; script = []; quietT = 0; useHeld = false; scene_t = 0;
     $('t-duck').classList.remove('on'); W.clearPrints(); W.truck.position.set(TRUCK.x, W.truckY, TRUCK.z); W.gate.forEach(g => g.rotation.set(0, 0, 0)); W.forest.far = W.forest.range; W.chain.visible = true; W.headlamps.color.set(0x2a2a26); W.tails.color.set(0x8a0d08);
-    // Three parts in three places, spread across the farm
-    let pick; do { pick = [...PLACES].sort(() => Math.random() - 0.5).slice(0, 3); } while (pick.filter(p => p.z > 20).length > 1 || pick.every(p => p.x > -20) || pick.every(p => p.x < 20));
+    // Four parts in four places, spread across the farm
+    let pick; do { pick = [...PLACES].sort(() => Math.random() - 0.5).slice(0, PARTS.length); } while (pick.filter(p => p.z > 20).length > 1 || pick.every(p => p.x > -20) || pick.every(p => p.x < 20));
     items.forEach((it, i) => { it.at = pick[i]; it.taken = false; const s = W.spots[pick[i].id]; it.g.position.set(...s); it.g.visible = true; it.g.rotation.y = Math.random() * 6; });
     const lanes = Nav.trees.filter(t => { if (t.r < 0.35 || laneD(t.x, t.z) > 1.9) return false; const x = laneD(t.x - 0.6, t.z) - laneD(t.x + 0.6, t.z), z = laneD(t.x, t.z - 0.6) - laneD(t.x, t.z + 0.6), l = Math.hypot(x, z) || 1, d = t.sight * 1.2 + 0.12; t.out = [x / l * d, z / l * d]; return true; }).sort(() => Math.random() - 0.5);
-    baubles.forEach((b, i) => { const t = lanes.find(t => !baubles.slice(0, i).some(o => Math.hypot(o.x - t.x, o.z - t.z) < 15)) || lanes[i]; b.x = t.x + t.out[0]; b.z = t.z + t.out[1]; b.on = true; b.m.visible = true; b.m.position.set(b.x, groundY(b.x, b.z) + 1.2, b.z); });
+    baubles.forEach((b, i) => { if (i >= FARM.onTrees) { b.on = b.m.visible = false; b.x = 999; return; } const t = lanes.find(t => !baubles.slice(0, i).some(o => Math.hypot(o.x - t.x, o.z - t.z) < 15)) || lanes[i]; b.x = t.x + t.out[0]; b.z = t.z + t.out[1]; b.on = true; b.m.visible = true; b.m.position.set(b.x, groundY(b.x, b.z) + 1.2, b.z); });
     for (const s of [...shots, ...shards]) scene.remove(s.m); shots = []; shards = [];
-    watchers.forEach((w, i) => { w.on = i < cfg.watchers; w.g.visible = w.on; w.t = Math.random() * 3; if (w.on) reseat(w, 24); });
+    watchers.forEach((w, i) => { w.on = i < FARM.watchers; w.g.visible = w.on; w.t = Math.random() * 3; if (w.on) reseat(w, 24); });
     resetTricks(); S.reset(); S.place(PLACE.sleigh.x, PLACE.sleigh.z + 4, 0); S.awake = true; hud();
   }
   function reseat(w, min) { // find a gap in the rows, away from the player
@@ -146,9 +148,9 @@ const Game = {};
 
   function show(id) { for (const k of ['menu', 'pause', 'end']) $(k).hidden = k !== id; $('hud').hidden = !!id; $('touch').hidden = !touch || !!id; }
   function toMenu() { state = 'menu'; resetTricks(); show('menu'); S.speed = 0; card(cardN + 1); moonAt.x = 999; S.state = 'patrol'; threat = 0; items.forEach(i => i.g.visible = false); watchers.forEach(w => w.g.visible = false); status(); }
-  function start(lv) {
-    level = lv; cfg = LEVEL[lv]; Sound.init(); Sound.setVolume(opt.vol); reset(); state = 'play'; show(null); lock(); fade = 1; fadeTo = 0; cam.clearViewOffset(); resize(); $('view').focus();
-    script = [[1.2, 'Keys, battery, gas can. They have to be somewhere on this farm.'], [6.5, touch ? 'The big lit tree marks the middle. Tap Map to see the rest.' : 'The big lit tree marks the middle. Press M for the farm map.'], [13, 'Sleigh bells. In the dark. That is fine. That is probably fine.']];
+  function start() {
+    Sound.init(); Sound.setVolume(opt.vol); reset(); state = 'play'; show(null); lock(); fade = 1; fadeTo = 0; cam.clearViewOffset(); resize(); $('view').focus();
+    script = [[1.2, 'Keys, battery, spark plugs, gas can. They have to be somewhere on this farm.'], [6.5, touch ? 'The big lit tree marks the middle. Tap Map to see the rest.' : 'The big lit tree marks the middle. Press M for the farm map.'], [13, 'Sleigh bells. In the dark. That is fine. That is probably fine.']];
   }
   function lock() { if (touch) return; try { const r = $('view').requestPointerLock?.(); r?.catch?.(() => {}); } catch {} }
   function pause() { if (state !== 'play') return; state = 'pause'; show('pause'); Sound.suspend(); document.exitPointerLock?.(); $('resume').focus(); }
@@ -207,14 +209,21 @@ const Game = {};
   for (const n of ['pointerup', 'pointercancel']) on(view, n, e => { const f = fingers[e.pointerId]; if (f?.left) { stick.x = stick.y = 0; $('stick').style.display = 'none'; $('stick').firstElementChild.style.transform = ''; } delete fingers[e.pointerId]; });
   const tap = (id, fn, up) => { on($(id), 'pointerdown', e => { e.preventDefault(); fn(); }); if (up) for (const n of ['pointerup', 'pointercancel', 'pointerleave']) on($(id), n, up); };
   tap('t-run', () => { stick.run = !stick.run; $('t-run').classList.toggle('on', stick.run); }); tap('t-duck', () => duck()); tap('t-throw', () => toss()); tap('t-light', () => toggleTorch()); tap('t-map', () => toggleMap()); tap('t-pause', () => pause()); tap('t-use', () => { useHeld = true; use(); }, () => { useHeld = false; });
-  $('nice').onclick = () => start('nice'); $('naughty').onclick = () => start('naughty'); $('resume').onclick = resume; $('quit').onclick = $('home').onclick = () => { Sound.resume(); reset(); toMenu(); }; $('again').onclick = () => start(level);
+  $('begin').onclick = $('again').onclick = () => start(); $('resume').onclick = resume; $('quit').onclick = $('home').onclick = () => { Sound.resume(); reset(); toMenu(); };
   for (const [id, k] of [['vol', 'vol'], ['sens', 'sens'], ['bright', 'bright']]) { $(id).value = opt[k]; $(id).oninput = () => { opt[k] = +$(id).value; store.set('opt', opt); Sound.setVolume(opt.vol); if (post) { post.fin.uniforms.bright.value = opt.bright; if (state === 'pause') post.draw(); } }; }
   $('shade').onchange = () => { opt.shade = $('shade').checked; store.set('opt', opt); setShadows(opt.shade); pace.keep = opt.shade; pace.before = 0; pace.n = -30; pace.sum = 0; };
   $('caps').checked = opt.caps; $('caps').onchange = () => { opt.caps = $('caps').checked; store.set('opt', opt); $('cap').style.opacity = 0; };
 
   /* ---------- actions ---------- */
   function duck() { P.crouch = !P.crouch; $('t-duck').classList.toggle('on', P.crouch); }
-  function toggleTorch() { P.light = !P.light; Sound.click(); }
+  function toggleTorch() { Sound.click(); if (!P.light && P.cell < 0.15) { say('Nothing. It needs to warm up in your pocket.', 2.5); return; } P.light = !P.light; }
+  // The cold kills the torch. Switched off and pocketed, it comes back.
+  function stepTorch(dt) {
+    P.cell = clamp(P.cell + (P.light ? -dt / FARM.torch : dt / FARM.warm), 0, 1);
+    if (P.light && P.cell < 0.3 && !P.coldTip) { P.coldTip = true; say(`The cold is getting into the torch. ${touch ? 'Tap Torch' : 'Press F'} to rest it.`, 4.5); }
+    if (P.light && P.cell <= 0) { P.light = false; Sound.click(); caption('The torch dies'); }
+    const c = $('cell'); c.style.opacity = P.cell < 0.45 ? 0.9 : 0; c.firstElementChild.style.width = P.cell * 100 + '%';
+  }
   function toggleMap() { mapOpen = !mapOpen; $('map').hidden = !mapOpen; if (mapOpen) drawMap(); }
   function noise(x, z, r) { if (S.hear(x, z, r) && Math.random() < 0.5) caption('A low chuckle', S.x, S.z); }
   const fwd = () => new THREE.Vector3(-Math.sin(P.yaw) * Math.cos(P.pitch), Math.sin(P.pitch), -Math.cos(P.yaw) * Math.cos(P.pitch));
@@ -230,13 +239,13 @@ const Game = {};
   function target() {
     for (const it of items) if (!it.taken) { const p = it.g.position, dx = p.x - P.x, dz = p.z - P.z, d = Math.hypot(dx, dz); if (d < 2.6 && (d < 0.9 || (dx * -Math.sin(P.yaw) + dz * -Math.cos(P.yaw)) / d > 0.55)) return { it, text: 'Take ' + it.name }; }
     const tx = clamp(P.x, TRUCK.x - 1, TRUCK.x + 1), tz = clamp(P.z, TRUCK.z - 2.6, TRUCK.z + 2.6);
-    if (Math.hypot(P.x - tx, P.z - tz) < 2) return P.found === 3 ? { truck: true, text: P.fix ? 'Hold to start the truck' : 'Hold to fix the truck' } : { text: `The truck still needs ${items.filter(i => !i.taken).map(i => i.name).join(', ').replace(/, ([^,]*)$/, ' and $1')}`, info: true };
+    if (Math.hypot(P.x - tx, P.z - tz) < 2) return P.found === PARTS.length ? { truck: true, text: P.fix ? 'Hold to start the truck' : 'Hold to fix the truck' } : { text: `The truck still needs ${items.filter(i => !i.taken).map(i => i.name).join(', ').replace(/, ([^,]*)$/, ' and $1')}`, info: true };
     return null;
   }
   function use() {
     const t = target(); if (!t?.it) return; const it = t.it; it.taken = true; it.g.visible = false; P.found++; Sound.pickup(); hud();
-    if (P.found === 3) { say('That is everything. Get back to the truck, by the south gate.', 5); script = [[P.time + 5.5, 'The loudspeaker: "The farm is now closed. The gentleman behind you will see you out."', 'spk']]; }
-    else { say(`You have ${it.name}.`, 3); script = [[P.time + 3.6, P.found === 1 ? 'The loudspeaker: "Clean-up in row nine. Bring the big mop."' : 'The loudspeaker: "Would the customer by the trees please stop looking behind them. It only encourages him."', 'spk']]; }
+    if (P.found === PARTS.length) { say('That is everything. Get back to the truck, by the south gate.', 5); script = [[P.time + 5.5, 'The loudspeaker: "The farm is now closed. The gentleman behind you will see you out."', 'spk']]; }
+    else { say(`You have ${it.name}.`, 3); script = [[P.time + 3.6, ['The loudspeaker: "Clean-up in row nine. Bring the big mop."', 'The loudspeaker: "Would the customer by the trees please stop looking behind them. It only encourages him."', 'The loudspeaker: "Somebody is one item short of a full basket. He has counted the shelves."'][P.found - 1], 'spk']]; }
     // He comes to see what is missing, but from a fair distance.
     const x = P.x, z = P.z; if (S.state === 'patrol') { if (Math.hypot(S.x - x, S.z - z) < 24) return; setTimeout(() => { if (state === 'play') noise(x, z, 75); }, 5500); }
   }
@@ -255,7 +264,7 @@ const Game = {};
     P.brush = Nav.collide(P, 0.3);
     for (const w of watchers) if (w.on) { const dx = P.x - w.x, dz = P.z - w.z, d = Math.hypot(dx, dz) || 0.01; if (d < 0.8) { P.x = w.x + dx / d * 0.8; P.z = w.z + dz / d * 0.8; } }
     const moved = Math.hypot(P.x - ox, P.z - oz), sp = moved / Math.max(dt, 1e-4); P.speed = sp;
-    P.lungs = run ? Math.max(0, P.lungs - dt / 6.2) : Math.min(1, P.lungs + dt / (P.rest > 0.7 ? 8 : 60)); P.rest = run ? 0 : P.rest + dt; if (P.lungs <= 0) P.tired = true; if (P.lungs > 0.28) P.tired = false;
+    P.lungs = run ? Math.max(0, P.lungs - dt / FARM.breath) : Math.min(1, P.lungs + dt / (P.rest > 0.7 ? FARM.rest : 60)); P.rest = run ? 0 : P.rest + dt; if (P.lungs <= 0) P.tired = true; if (P.lungs > 0.28) P.tired = false;
     P.gy = lerp(P.gy, groundY(P.x, P.z), Math.min(1, dt * 16)); P.eye = lerp(P.eye, P.crouch ? 0.92 : 1.65, Math.min(1, dt * 8));
     const op = P.phase; P.phase += moved * (P.crouch ? 3.4 : run ? 2.1 : 2.5);
     if (Math.floor(op / Math.PI) !== Math.floor(P.phase / Math.PI) && sp > 0.3) {
@@ -265,9 +274,9 @@ const Game = {};
     }
     P.brushT -= dt; if (P.brush && sp > 0.6 && P.brushT < 0) { P.brushT = 0.32; Sound.rustle(P.x, P.z, P.crouch ? 0.35 : 0.9); }
     // Fixing the truck
-    if (fixing) { P.fix += dt / (level === 'nice' ? 6.5 : 7.5); P.crankT -= dt; if (P.crankT < 0) { P.crankT = 1.35; Sound.crank(TRUCK.x, TRUCK.z); shake = 0.25; if (P.fix < 0.2 && Math.hypot(S.x - P.x, S.z - P.z) > 48) bringSanta(40); S.hear(P.x, P.z, 90); } if (P.fix >= 1) { escape(); return; } }
+    if (fixing) { P.fix += dt / FARM.fix; P.crankT -= dt; if (P.crankT < 0) { P.crankT = 1.35; Sound.crank(TRUCK.x, TRUCK.z); shake = 0.25; if (P.fix < 0.2 && Math.hypot(S.x - P.x, S.z - P.z) > 48) bringSanta(40); S.hear(P.x, P.z, 90); } if (P.fix >= 1) { escape(); return; } }
     const u = $('use'); u.hidden = !tg; if (tg) { u.firstElementChild.textContent = tg.info ? tg.text : `${touch ? 'Use' : 'E'}: ${tg.text}`; u.lastElementChild.style.display = tg.truck ? '' : 'none'; if (tg.truck) u.querySelector('b').style.width = P.fix * 100 + '%'; }
-    for (const b of baubles) if (b.on && Math.hypot(b.x - P.x, b.z - P.z) < 1.5 && P.balls < 5) { b.on = b.m.visible = false; P.balls++; Sound.clink(); hud(); if (!P.taught) { P.taught = true; say(`An ornament. ${touch ? 'Tap Throw' : 'Click'} to throw it: the noise draws him, a direct hit stuns him.`, 5); } }
+    for (const b of baubles) if (b.on && Math.hypot(b.x - P.x, b.z - P.z) < 1.5 && P.balls < FARM.carry) { b.on = b.m.visible = false; P.balls++; Sound.clink(); hud(); if (!P.taught) { P.taught = true; say(`An ornament. ${touch ? 'Tap Throw' : 'Click'} to throw it: the noise draws him, a direct hit stuns him.`, 5); } }
   }
   function bringSanta(r) { for (let i = 0; i < 60; i++) { const a = Math.random() * 6.28, x = P.x + Math.cos(a) * r, z = P.z + Math.sin(a) * r; if (edge(x, z).d > 2 && Nav.costAt(x, z) === 1 && !Nav.sight(x, z, P.x, P.z)) { S.place(x, z); S.goal = null; return; } } }
 
@@ -276,20 +285,20 @@ const Game = {};
     for (const w of watchers) {
       if (!w.on) continue; const dx = w.x - P.x, dz = w.z - P.z, d = Math.hypot(dx, dz) || 0.01, seen = (dx * f.x + dz * f.z) / d > 0.25 && d < 30;
       w.t -= dt;
-      if (!seen && d < 34 && d > 3.4 && w.t < 0 && P.time > 25) { // it moves only while you look away
+      if (!seen && d < 34 && d > 3.4 && w.t < 0 && P.time > 15) { // it moves only while you look away
         w.t = 1.6 + Math.random() * 2.6; const st = Math.min(d - 3, 1.6 + Math.random() * 1.8), a = Math.atan2(-dx, -dz) + (Math.random() - 0.5) * 0.9, x = w.x + Math.sin(a) * st, z = w.z + Math.cos(a) * st;
         if (Nav.costAt(x, z) === 1 && Math.hypot(x - GX, z - 48) > 9 && !watchers.some(o => o !== w && o.on && Math.hypot(o.x - x, o.z - z) < 2)) { w.x = x; w.z = z; if (d < 14) { Sound.rustle(x, z, 0.6); caption('Branches drag through snow', x, z); } }
         w.g.position.set(w.x, groundY(w.x, w.z), w.z); w.g.rotation.y = Math.atan2(P.x - w.x, P.z - w.z);
       }
       const lit = P.light && (dx * f.x + dz * f.z) / d > 0.86 && d < 11; w.glow = lerp(w.glow, lit || d < 3.2 || d > 26 ? 0 : 1, Math.min(1, dt * (lit ? 9 : 1.2))); w.m.opacity = w.glow; const blink = Math.sin(P.time * 0.9 + w.x) > 0.985 ? 0 : 1; w.m.color.setRGB(2.4 * w.glow * blink, 1.1 * w.glow * blink, 0.2 * w.glow * blink);
-      if (d < 1.15) { Sound.shriek(w.x, w.z); say('That tree was not there before.', 3); caption('The tree screams'); shake = 0.5; noise(w.x, w.z, 46); w.x = 999; reseat(w, 34); w.t = 8; }
+      if (d < 1.15) { Sound.shriek(w.x, w.z); say('That tree was not there before.', 3); caption('The tree screams'); shake = 0.5; noise(w.x, w.z, FARM.scream); w.x = 999; reseat(w, 34); w.t = 8; }
     }
   }
   // Elves shout when you walk past upright. Nutcrackers just watch, and chew.
   function stepDecor(dt) {
     for (const e of W.elves) {
       const dx = P.x - e.x, dz = P.z - e.z, d = Math.hypot(dx, dz); e.cool -= dt; e.on = Math.max(0, e.on - dt);
-      if (d < 3.1 && !P.crouch && e.cool < 0 && P.time > 3) { e.on = 3.4; e.cool = 26; Sound.elf(e.x, e.z); say(['An elf: "Boss! BOSS! We got a browser!"', 'An elf: "Customer in the rows! Customer in the rows!"', 'An elf: "Ooh, he is going to turn you into potpourri!"', 'An elf: "Welcome to Kringle\'s! Please scream for assistance!"'][Math.random() * 4 | 0], 3.4); noise(e.x, e.z, level === 'nice' ? 22 : 32); if (!P.elfTip) { P.elfTip = true; script.push([P.time + 3.8, 'Those elves tell him where you are. Crouch to sneak past them.']); } }
+      if (d < FARM.elf && !P.crouch && e.cool < 0 && P.time > 3) { e.on = 3.4; e.cool = FARM.elfCool; Sound.elf(e.x, e.z); say(['An elf: "Boss! BOSS! We got a browser!"', 'An elf: "Customer in the rows! Customer in the rows!"', 'An elf: "Ooh, he is going to turn you into potpourri!"', 'An elf: "Welcome to Kringle\'s! Please scream for assistance!"'][Math.random() * 4 | 0], 3.4); noise(e.x, e.z, FARM.elfShout); if (!P.elfTip) { P.elfTip = true; script.push([P.time + 3.8, 'Those elves tell him where you are. Crouch to sneak past them.']); } }
       const want = d < 14 ? Math.atan2(dx, dz) - e.ry : 0, a = clamp(Math.atan2(Math.sin(want), Math.cos(want)), -1.5, 1.5); if (e.on) e.h.rotation.y = Math.round(a * 5) / 5 + Math.sin(P.time * 19) * 0.09; else e.h.rotation.y += (Math.round(a * 4) / 4 - e.h.rotation.y) * Math.min(1, dt * 3);
       e.h.rotation.z = e.on ? Math.sin(P.time * 9) * 0.25 : 0; e.jaw.position.y = -0.088 - (e.on ? Math.abs(Math.sin(P.time * 17)) * 0.035 : 0); e.L.i = e.on ? 13 : 5;
     }
@@ -404,14 +413,14 @@ const Game = {};
     state = 'end'; comic = 0; $('slam').className = 'off'; document.exitPointerLock?.(); show('end');
     $('end-h').textContent = won ? 'Home for Christmas' : ['You got sleighed', 'Yule be sorry', 'Tree-mendously dead'][Math.random() * 3 | 0];
     $('end-p').textContent = won ? 'The farm goes dark in the mirror. There is a present on the passenger seat, and the tag has your name on it. The paper is still wet.' : ['He nets you, ties you and stands you up in row nine. Forty dollars, or nearest offer.', 'By morning there is one more tree on the lot. It hums when nobody is looking.', 'The gift shop has a lovely new wreath. It is wearing your scarf.', 'There is a new snowman at the end of the row. It is wearing your boots.', 'The elves give your performance a six. Your scream carried nicely.'][Math.random() * 5 | 0];
-    const best = store.get('best', {}); let rec = false; if (won && (!best[level] || P.time < best[level])) { best[level] = P.time; store.set('best', best); rec = true; }
-    const rows = [[won ? 'Escaped in' : 'Lasted', clock(P.time) + (rec ? ', your best yet' : '')], ['Truck parts', `${P.found} of 3`], ['Times spotted', P.spotted], ['Ornaments thrown', P.thrown]];
+    const best = store.get('record', 0); let rec = false; if (won && (!best || P.time < best)) { store.set('record', P.time); rec = true; }
+    const rows = [[won ? 'Escaped in' : 'Lasted', clock(P.time) + (rec ? ', your best yet' : '')], ['Truck parts', `${P.found} of ${PARTS.length}`], ['Times spotted', P.spotted], ['Ornaments thrown', P.thrown]];
     $('end-s').innerHTML = rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join(''); $('again').textContent = won ? 'Play again' : 'Try again'; $('again').focus();
   }
 
   function stepPlay(dt) {
-    stepPlayer(dt); if (state !== 'play') return;
-    S.awake = P.time > 9; if (S.awake) S.think(dt, P, cfg, P.found, events); else S.animate(dt);
+    stepPlayer(dt); if (state !== 'play') return; stepTorch(dt);
+    S.awake = P.time > 9; if (S.awake) S.think(dt, P, cfg, Math.min(3, P.found), events); else S.animate(dt);
     if (state !== 'play') return;
     tauntT -= dt; if (S.awake && tauntT < 0) { const d = Math.hypot(S.x - P.x, S.z - P.z); if (S.state === 'chase' && d < 22) taunt('chase'); else if (S.state !== 'chase' && S.state !== 'stun' && d < 24 && d > 7) taunt('prowl'); }
     stepDecor(dt); stepWatchers(dt); stepTricks(dt); stepShots(dt); stepShards(dt);
@@ -462,7 +471,7 @@ const Game = {};
       // Torch: held low and right, lagging a little, failing when he is near
       const f = fwd(), rx = Math.cos(P.yaw), rz = -Math.sin(P.yaw); torch.position.set(cam.position.x + rx * 0.22, cam.position.y - 0.22, cam.position.z + rz * 0.22);
       tmp.set(cam.position.x + f.x * 10, cam.position.y + f.y * 10 - 0.5, cam.position.z + f.z * 10); torchTarget.position.lerp(tmp, torchTarget.position.distanceTo(tmp) > 14 ? 1 : Math.min(1, dt * 14));
-      if (near > 0.45 && Math.random() < dt * 5 * near) flick = 0.25; flick = lerp(flick, 1, Math.min(1, dt * 9)); torch.intensity = P.light && state !== 'end' ? 44 * flick * trick.torch : 0;
+      if (near > 0.45 && Math.random() < dt * 5 * near) flick = 0.25; if (state === 'play' && P.cell < 0.22 && Math.random() < dt * 3) flick = 0.3; flick = lerp(flick, 1, Math.min(1, dt * 9)); torch.intensity = P.light && state !== 'end' ? 44 * flick * trick.torch * (state === 'play' ? 0.35 + 0.65 * smooth(0, 0.35, P.cell) : 1) : 0;
     } else if (state === 'caught') {
       scene_t += dt; const k = clamp(scene_t / 0.22, 0, 1), dx = S.x - P.x, dz = S.z - P.z, d = Math.hypot(dx, dz) || 1, r = lerp(d, 0.78 - clamp(scene_t - 0.65, 0, 0.5) * 0.7, k), ux = dx / d, uz = dz / d;
       S.root.position.set(S.x, groundY(S.x, S.z), S.z); S.root.rotation.y = Math.atan2(-ux, -uz); S.lunge(clamp((scene_t - 0.65) / 0.45, 0, 1)); S.root.updateMatrixWorld(true); S.head.getWorldPosition(tmp);
@@ -598,7 +607,7 @@ const Game = {};
   function frame(dt) {
     if (state !== 'pause') weather(dt);
     total += dt; if (state === 'play') for (let left = dt; left > 1e-5 && state === 'play'; left -= 0.034) stepPlay(Math.min(left, 0.034)); else if (state !== 'pause') stepShards(dt);
-    place(dt, total); lights(dt, total); fade = lerp(fade, fadeTo, Math.min(1, dt * 1.8)); $('fade').style.opacity = state === 'end' ? (P.found === 3 && P.fix >= 1 ? 1 : 1) : fade;
+    place(dt, total); lights(dt, total); fade = lerp(fade, fadeTo, Math.min(1, dt * 1.8)); $('fade').style.opacity = state === 'end' ? 1 : fade;
     Sound.ear.x = cam.position.x; Sound.ear.z = cam.position.z; Sound.ear.yaw = P.yaw; Sound.music(dt, W.beacon, state === 'play' ? threat : state === 'caught' ? 0 : 0.3, state === 'play' ? P.found : 0, trick.power);
     const eerie = state === 'play' ? clamp(0.22 + P.found * 0.16 + (trick.now ? 0.25 : 0) + near * 0.3, 0, 1) * (S.state === 'chase' ? 0.3 : 1) : state === 'menu' ? 0.3 : 0; Sound.dread(dt, eerie, state === 'play' && S.state !== 'chase' ? Math.max(near * 0.9, trick.power < 0.05 ? 1 : 0, ghost.on ? 0.8 : 0) : 0);
     const u = post.fin.uniforms; u.time.value = total % 97; u.dread.value = Math.max(threat, eerie * 0.45); if (state !== 'caught') comic = Math.max(0, comic - dt * 1.5); u.comic.value = calm ? comic * 0.4 : comic; if (slamT > 0 && (slamT -= dt) <= 0) $('slam').className = 'off';
@@ -608,6 +617,6 @@ const Game = {};
     frame(dt); if (state !== 'end' || fade < 0.99) post.draw();
     if (state === 'play') tune(raw);
   }
-  Object.defineProperties(Game, Object.getOwnPropertyDescriptors({ veil, get moonAt() { return moonAt; }, trick, TRICKS, stray, ghost, stopTrick, air, toMenu, card, start, frame, keys, draw: () => post.draw(), use, toss, get state() { return state; }, get items() { return items; }, get threat() { return threat; }, watchers, tune, get dpr() { return dpr; }, setShadows, hold(v) { useHeld = v; }, look, toggleMap, duck }));
+  Object.defineProperties(Game, Object.getOwnPropertyDescriptors({ FARM, torch: toggleTorch, veil, get moonAt() { return moonAt; }, trick, TRICKS, stray, ghost, stopTrick, air, toMenu, card, start, frame, keys, draw: () => post.draw(), use, toss, get state() { return state; }, get items() { return items; }, get threat() { return threat; }, watchers, tune, get dpr() { return dpr; }, setShadows, hold(v) { useHeld = v; }, look, toggleMap, duck }));
   boot().catch(e => { console.error(e); if (!window.tooOld) $('status').textContent = 'The farm could not be built on this device. Close some other tabs and reload.'; });
 })();
