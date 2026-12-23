@@ -387,7 +387,10 @@ function buildWorld(scene, renderer, low, weak) {
   // Footprints: a ring buffer of dark ovals, laid along the slope
   const PR = 420, fpMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, map: canvasTex(32, 64, g => { const q = (x, y, a, b) => { g.fillStyle = 'rgba(16,24,38,.9)'; g.beginPath(); g.ellipse(x, y, a, b, 0, 0, 7); g.fill(); }; q(16, 20, 10, 17); q(16, 50, 8, 10); }) });
   const fp = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), fpMat, PR); fp.frustumCulled = false; fp.count = 0; scene.add(fp); let fi = 0;
+  // On the dark packed trails, prints show up as snow trodden off a boot instead
+  const pale = new THREE.InstancedMesh(fp.geometry, new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, map: canvasTex(32, 64, g => { const q = (x, y, a, b) => { g.fillStyle = '#e8f0ff'; g.beginPath(); g.ellipse(x, y, a, b, 0, 0, 7); g.fill(); }; q(16, 20, 9, 16); q(16, 50, 7, 9); g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 26; i++) q(Math.random() * 32, Math.random() * 64, 1.5 + Math.random() * 2, 1 + Math.random()); }) }), 60); pale.frustumCulled = false; pale.count = 0; scene.add(pale); let pi = 0;
+  W.palePrint = (x, z, yaw, size) => { const s = slopeAt(x, z); v3.set(-s.x, 1, -s.z).normalize(); q2.setFromUnitVectors(UP, v3); e.set(0, yaw, 0, 'XYZ'); qt.setFromEuler(e).premultiply(q2); pale.setMatrixAt(pi % 60, m4.compose(v3.set(x, groundY(x, z) + 0.035, z), qt, sc.set(0.17 * size, 1, 0.38 * size))); pi++; pale.count = Math.min(60, pi); pale.instanceMatrix.needsUpdate = true; };
   W.print = (x, z, yaw, size) => { const s = slopeAt(x, z); v3.set(-s.x, 1, -s.z).normalize(); q2.setFromUnitVectors(UP, v3); e.set(0, yaw, 0, 'XYZ'); qt.setFromEuler(e).premultiply(q2); fp.setMatrixAt(fi, m4.compose(v3.set(x, groundY(x, z) + 0.03, z), qt, sc.set(0.16 * size, 1, 0.36 * size))); fi = (fi + 1) % PR; fp.count = Math.min(PR, Math.max(fp.count, fi)); if (fi === 0) fp.count = PR; fp.instanceMatrix.needsUpdate = true; };
-  W.clearPrints = () => { fi = 0; fp.count = 0; };
+  W.clearPrints = () => { fi = 0; fp.count = 0; pi = 0; pale.count = 0; };
   return W;
 }

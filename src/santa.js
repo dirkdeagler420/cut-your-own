@@ -98,13 +98,14 @@ function buildSanta(scene, W) {
   trim(head, a => [Math.cos(a) * 0.183, 0.163 - Math.sin(a) * 0.012, Math.sin(a) * 0.193], 0.045, 60);
   const hat = mk(head, 0, 0.18, 0); put(sleeve([[0, -0.03, 0], [0, 0.07, -0.005], [0, 0.19, -0.02]], 0.186, 0.128, 1.5), red, 0, 0, 0, 1, 1, 1, hat); const h2 = mk(hat, 0, 0.15, -0.02); h2.rotation.set(-0.45, 0, 0.6); put(sleeve([[0, -0.05, 0], [0, 0.07, 0], [0, 0.2, 0]], 0.132, 0.08, 2), red, 0, 0, 0, 1, 1, 1, h2); const h3 = mk(h2, 0, 0.17, 0); h3.rotation.z = 1.05; put(sleeve([[0, -0.04, 0], [0, 0.12, 0.01], [0, 0.3, 0]], 0.084, 0.03, 2), red, 0, 0, 0, 1, 1, 1, h3); put(blob(0.062, 0.062, 0.062, 0.22, 5, 18), fur, 0, 0.35, 0, 1, 1, 1, h3);
 
+  head.name = 'head';
   const S = {
     root, head, x: 0, z: -46, yaw: 0, speed: 0, phase: 0, state: 'patrol', t: 0, path: [], repath: 0, goal: null, aware: 0, last: { x: 0, z: 0, t: 0 }, stun: 0, seenFor: 0, lost: 0, trail: -1, pokes: 0, far: 0, sees: false, stepSide: 1, awake: true, twitch: 0, look: 0, stuck: 0,
     pose: 0,
   };
 
   S.place = (x, z, yaw = S.yaw) => { S.x = x; S.z = z; S.yaw = yaw; S.path = []; root.position.set(x, groundY(x, z), z); root.rotation.y = yaw; };
-  S.reset = () => { Object.assign(S, { state: 'patrol', t: 0, goal: null, aware: 0, stun: 0, windup: 0, lost: 0, trail: -1, pokes: 0, far: 0, sees: false, speed: 0, path: [], pose: 0, wait: 0 }); };
+  S.reset = () => { Object.assign(S, { state: 'patrol', t: 0, goal: null, aware: 0, stun: 0, windup: 0, lost: 0, trail: -1, pokes: 0, far: 0, sees: false, speed: 0, path: [], pose: 0, wait: 0, stare: null }); };
 
   const inside = (x, z) => { const e = edge(x, z); return e.d > 2 ? [x, z] : [x + e.nx * (2.5 - e.d), z + e.nz * (2.5 - e.d)]; };
   function go(x, z) { S.goal = { x, z }; S.repath = 0; }
@@ -181,6 +182,8 @@ function buildSanta(scene, W) {
       S.far = d > 52 ? S.far + dt : 0;
       if (S.far > 12) for (let i = 0; i < 24; i++) { const a = Math.random() * 6.28, x = P.x + Math.cos(a) * 36, z = P.z + Math.sin(a) * 36; if (edge(x, z).d > 2 && Nav.costAt(x, z) === 1 && !Nav.sight(x, z, P.x, P.z)) { S.x = x; S.z = z; S.goal = null; S.path = []; S.far = 0; break; } }
     }
+    // Now and then his head comes round to you while the rest of him walks on. It does not mean that he has seen you.
+    S.stare = null; if ((S.state === 'patrol' || S.state === 'investigate') && d < 20 && Math.sin(S.t * 0.42) > 0.1) { const a = Math.atan2(dx, dz) - S.yaw; S.stare = clamp(Math.atan2(Math.sin(a), Math.cos(a)), -1.7, 1.7); }
     if (d < 1.25 && S.state === 'chase') cb.caught();
     finish(dt);
   };
@@ -206,7 +209,7 @@ function buildSanta(scene, W) {
     arms[0].a.rotation.set(-sw * 0.8 - 0.25 - S.pose * 1.0 - S.st * 2.1, 0, -0.36 - S.st * 0.1); arms[0].f.rotation.x = -0.45 - S.pose * 0.4 - S.st * 1.1;
     arms[1].a.rotation.set(sw * 0.5 - 0.2 - S.pose * 1.9, 0, 0.36 + S.pose * 0.08); arms[1].f.rotation.x = -0.25 - S.pose * 0.65;
     S.twitch -= dt; if (S.twitch < 0) { S.twitch = 0.6 + Math.random() * 3.5; S.tz = (Math.random() - 0.5) * 0.9; }
-    head.rotation.z = lerp(head.rotation.z, S.tz || 0, Math.min(1, dt * 14)); head.rotation.x = 0.03 - run * 0.12; head.rotation.y = lerp(head.rotation.y, S.look, Math.min(1, dt * 4)); jaw.position.y = -0.012 - S.pose * 0.022;
+    head.rotation.z = lerp(head.rotation.z, S.tz || 0, Math.min(1, dt * 14)); head.rotation.x = 0.03 - run * 0.12; { const st = S.stare !== null && S.stare !== undefined && S.state !== 'chase' && S.state !== 'stun'; head.rotation.y = lerp(head.rotation.y, st ? S.stare : S.look, Math.min(1, dt * (st ? 1.5 : 4))); } jaw.position.y = -0.012 - S.pose * 0.022;
     eyeMat.color.setRGB(2.9, lerp(2.2, 0.25, S.pose), lerp(1.2, 0.08, S.pose));
     S.bt = (S.bt || 0) + dt; bulbs.forEach((b, i) => { const on = !b.userData.dead && Math.sin(S.bt * (1.1 + i % 3 * 0.4) + i * 2.1) > -0.45; b.color.copy(b.userData.c).multiplyScalar(on ? 2.2 : 0.06); });
   };

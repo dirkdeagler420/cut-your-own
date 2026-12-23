@@ -192,6 +192,24 @@ const Game = {};
       scene.add(l);
       return l;
     });
+    {
+      const g = W.snowmen[0].g.clone();
+      g.scale.setScalar(1.12);
+      g.rotation.set(0, 0, 0);
+      g.visible = false;
+      scene.add(g);
+      stray.g = g;
+      S.animate(1e-3);
+      const b = S.root.clone();
+      b.traverse((o) => {
+        if (o.isMesh) o.castShadow = false;
+      });
+      b.rotation.set(0, 0, 0);
+      b.visible = false;
+      scene.add(b);
+      ghost.g = b;
+      ghost.head = b.getObjectByName("head");
+    }
     const eg = new THREE.SphereGeometry(1, 8, 6);
     for (let i = 0; i < 8; i++) {
       const g = new THREE.Group(), t = new THREE.Mesh(W.treeGeo, W.treeMat), m = new THREE.MeshBasicMaterial({ color: 16752688, transparent: true });
@@ -385,6 +403,7 @@ const Game = {};
       w.t = Math.random() * 3;
       if (w.on) reseat(w, 24);
     });
+    resetTricks();
     S.reset();
     S.place(PLACE.sleigh.x, PLACE.sleigh.z + 4, 0);
     S.awake = true;
@@ -409,6 +428,7 @@ const Game = {};
   }
   function toMenu() {
     state = "menu";
+    resetTricks();
     show("menu");
     S.speed = 0;
     card(cardN + 1);
@@ -481,6 +501,8 @@ const Game = {};
     prowl: ["Who has been trampling my seedlings?", "I know when you are awake!", "Fresh cut! Two for one!", "Come out, come out, my little sapling!", "All trees must be paid for. All of them.", "Mind the needles, dear!"],
     chase: ["Hold still! Just a little off the top!", "You would look lovely with a star on!", "No refunds!", "Timberrrr!", "I made a list! You are the list!", "Gift wrapping is free!"],
     lost: ["Fine. I will check the list twice.", "Playing hard to net, are we?", "You will shed eventually. They all do."],
+    // What he says once you have started taking things. Less of an act.
+    creep: ["There is a space in row nine. It is exactly your height.", "You left your back door on the latch. I locked it for you.", "You sleep on your left side. I always thought that was sweet.", "I still have every letter you wrote me.", "You have been walking in circles, dear. I did not like to say.", "The last one only cried for a minute.", "I am not looking for you. I know where you are.", "Do not mind the snowmen. They were customers."],
     stun: ["My jolly eye!", "That was a family heirloom!", "Oh, you are SO off the list!"]
   };
   const pickLine = (k) => {
@@ -492,7 +514,8 @@ const Game = {};
   Object.values(LINES).forEach((a) => a.sort(() => Math.random() - 0.5));
   function taunt(k, force) {
     if (!force && tauntT > 0) return;
-    tauntT = k === "prowl" ? 13 : 6.5;
+    if (k === "prowl" && (P.found || P.spotted > 1) && Math.random() < 0.75) k = "creep";
+    tauntT = k === "prowl" || k === "creep" ? 13 : 6.5;
     say(`Santa: "${pickLine(k)}"`, 3.2);
     Sound.mutter(S.x, S.z, k === "chase");
   }
@@ -759,10 +782,10 @@ const Game = {};
     hud();
     if (P.found === 3) {
       say("That is everything. Get back to the truck, by the south gate.", 5);
-      script = [[P.time + 5.5, 'The loudspeaker: "Shopper with the gas can, please report to the wood chipper."', "spk"]];
+      script = [[P.time + 5.5, 'The loudspeaker: "The farm is now closed. The gentleman behind you will see you out."', "spk"]];
     } else {
       say(`You have ${it.name}.`, 3);
-      script = [[P.time + 3.6, P.found === 1 ? 'The loudspeaker: "Clean-up in row nine. Bring the big mop."' : 'The loudspeaker: "Remember, folks: if you can still scream, you are not on sale."', "spk"]];
+      script = [[P.time + 3.6, P.found === 1 ? 'The loudspeaker: "Clean-up in row nine. Bring the big mop."' : 'The loudspeaker: "Would the customer by the trees please stop looking behind them. It only encourages him."', "spk"]];
     }
     const x = P.x, z = P.z;
     if (S.state === "patrol") {
@@ -995,6 +1018,278 @@ const Game = {};
       return s.t > 0;
     });
   }
+  const stray = { g: null, on: false, x: 0, z: 0, t: 0, far: 0 }, ghost = { g: null, head: null, on: false, x: 0, z: 0, seen: 0, need: 1, n: 0 };
+  const trick = { now: null, t: 0, wait: 28, bag: [], last: "", power: 1, torch: 1, path: [], len: 0, told: {} };
+  function resetTricks() {
+    var _a, _b;
+    if (trick.now) (_b = (_a = TRICKS[trick.now]).end) == null ? void 0 : _b.call(_a);
+    Object.assign(trick, { now: null, t: 0, wait: 26 + Math.random() * 8, bag: [], last: "", power: 1, torch: 1, path: [], len: 0, told: {} });
+    stray.on = ghost.on = false;
+    ghost.n = 0;
+    if (stray.g) stray.g.visible = ghost.g.visible = false;
+  }
+  const facing = (x, z) => {
+    const f = fwd(), dx = x - P.x, dz = z - P.z, d = Math.hypot(dx, dz) || 0.01, l = Math.hypot(f.x, f.z) || 1;
+    return (dx * f.x + dz * f.z) / d / l;
+  };
+  const once = (k, line, secs = 4) => {
+    if (trick.told[k]) return false;
+    trick.told[k] = true;
+    say(line, secs);
+    return true;
+  };
+  function spot(near2, far, lo, hi, trail) {
+    for (let i = 0; i < 90; i++) {
+      const a = Math.random() * 6.283, r = near2 + Math.random() * (far - near2), x = P.x + Math.cos(a) * r, z = P.z + Math.sin(a) * r, q = facing(x, z);
+      if (q < lo || q > hi || edge(x, z).d < 2 || Nav.costAt(x, z) !== 1 || trail && laneD(x, z) > 0.4 || Math.hypot(x - GX, z - 47) < 6 || !Nav.sight(x, z, P.x, P.z)) continue;
+      return { x, z };
+    }
+    return null;
+  }
+  const farOff = (d) => Math.hypot(S.x - P.x, S.z - P.z) > d;
+  const putStray = (q) => {
+    Object.assign(stray, { x: q.x, z: q.z, on: true, t: 3, far: 0 });
+    stray.g.visible = true;
+    stray.g.position.set(q.x, groundY(q.x, q.z), q.z);
+    stray.g.rotation.y = Math.atan2(P.x - q.x, P.z - q.z);
+  };
+  const TRICKS = {
+    // Every light on the farm goes out. When they come back, something is standing where nothing was.
+    cut: {
+      start() {
+        if (!farOff(17)) return false;
+        trick.len = 5 + Math.random() * 2;
+        trick.a = trick.b = false;
+        Sound.powerDown();
+        caption("The lights falter");
+        return true;
+      },
+      step(dt, t) {
+        trick.power = t < 1.1 ? calm ? 1 - t / 1.1 : t < 0.2 ? 0.35 : t < 0.55 ? 0.95 : t < 0.7 ? 0.2 : 0.8 : 0;
+        if (t > 2.7 && !trick.a) {
+          trick.a = true;
+          const f = fwd();
+          Sound.exhale(P.x - f.x * 1.6, P.z - f.z * 1.6);
+          caption("Something breathes out, right behind you");
+        }
+        trick.torch = t > trick.len - 1.3 && farOff(12) ? 0 : 1;
+        if (!trick.b && t > trick.len - 0.7) {
+          trick.b = true;
+          const q = spot(5, 8.5, 0.82, 1) || spot(5, 10, 0.5, 1);
+          if (q && trick.torch === 0) putStray(q);
+        }
+        if (t < trick.len) return false;
+        Sound.powerUp();
+        if (stray.on && facing(stray.x, stray.z) > 0.5) once("stray", "He was not there before.", 3.5);
+        return true;
+      },
+      end() {
+        trick.power = trick.torch = 1;
+      }
+    },
+    // He is standing on the trail ahead, quite still. There are no bells. Look for long enough and there is nobody.
+    stand: {
+      start() {
+        if (!farOff(32)) return false;
+        const q = spot(15, 23, 0.86, 1, true);
+        if (!q || Math.hypot(q.x - S.x, q.z - S.z) < 16) return false;
+        Object.assign(ghost, { ...q, on: true, seen: 0, need: 1.1 + Math.random() * 0.9, n: ghost.n + 1, gone: 0 });
+        ghost.g.position.set(q.x, groundY(q.x, q.z), q.z);
+        ghost.g.visible = true;
+        return true;
+      },
+      step(dt, t) {
+        if (ghost.gone) {
+          ghost.gone += dt;
+          trick.torch = ghost.gone < 0.3 ? 0 : 1;
+          if (ghost.gone > 0.16) ghost.g.visible = ghost.on = false;
+          if (ghost.gone < 1.7) return false;
+          once("ghost", "He was standing right there.") || once("ghost2", "There were no bells. There are always bells.");
+          return true;
+        }
+        const d = Math.hypot(ghost.x - P.x, ghost.z - P.z), inView = facing(ghost.x, ghost.z) > 0.8 && Nav.sight(ghost.x, ghost.z, P.x, P.z);
+        ghost.g.rotation.y = Math.atan2(P.x - ghost.x, P.z - ghost.z);
+        ghost.head.rotation.set(0.05, 0, Math.min(0.75, ghost.seen * 0.5));
+        if (inView) ghost.seen += dt;
+        if (ghost.seen > ghost.need || d < 11) {
+          ghost.gone = 1e-3;
+          Sound.vanish();
+          return false;
+        }
+        return t > 14 && !inView;
+      },
+      end() {
+        ghost.on = ghost.g.visible = false;
+        ghost.gone = 0;
+        trick.torch = 1;
+      }
+    },
+    // Footsteps that keep time with yours, and take one more after you stop
+    follow: {
+      start() {
+        if (!farOff(20) || trick.path.length < 14) return false;
+        const e = trick.path[trick.path.length - 1];
+        Object.assign(trick, { fs: e.s - 5.2, gap: 4.6, n: 0, cool: 0, side: 1, idle: 0 });
+        return true;
+      },
+      step(dt, t) {
+        const e = trick.path[trick.path.length - 1];
+        trick.idle = P.speed > 0.4 ? 0 : trick.idle + dt;
+        if (trick.idle > 0.55) trick.gap = 3.3;
+        else if (!trick.idle) trick.gap = 4.6;
+        if (!trick.idle) trick.after = 0;
+        trick.cool -= dt;
+        if (e.s - trick.fs > 9) trick.fs = e.s - 6;
+        const q = trick.path.find((p) => p.s >= trick.fs) || e;
+        if (trick.n && facing(q.x, q.z) > 0.45) {
+          if (trick.n > 3) once("steps", "Those are not your footprints.");
+          return true;
+        }
+        if (trick.fs + 0.9 < e.s - trick.gap && trick.cool < 0 && !(trick.idle && ++trick.after > 2)) {
+          trick.fs += 0.9;
+          trick.cool = trick.idle ? 0.5 : 0.27;
+          trick.side *= -1;
+          trick.n++;
+          const p = trick.path.find((p2) => p2.s >= trick.fs) || e, c = Math.cos(p.a), s = Math.sin(p.a);
+          (packed(p.x, p.z) ? W.palePrint : W.print)(p.x + c * 0.16 * trick.side, p.z - s * 0.16 * trick.side, p.a + Math.PI, 1.4);
+          Sound.follow(p.x, p.z);
+          if (trick.n === 2 || trick.n % 9 === 0) caption("Footsteps", p.x, p.z);
+        }
+        return t > 26 || t > 12 && !trick.n;
+      }
+    },
+    // A carol, hummed somewhere in the trees. Each line of it comes from nearer.
+    hum: {
+      start() {
+        if (!farOff(24)) return false;
+        Object.assign(trick, { line: 0, next: 0, a: Math.random() * 6.283, x: 0, z: 0 });
+        return true;
+      },
+      step(dt, t) {
+        if (trick.line && t < trick.next - 1.5 && Math.hypot(trick.x - P.x, trick.z - P.z) < 7 && facing(trick.x, trick.z) > 0.6) {
+          Sound.hush();
+          caption("The humming stops");
+          return true;
+        }
+        if (t < trick.next) return false;
+        if (trick.line > 3) return true;
+        const r = [15, 9.5, 5, 1.7][trick.line], f = fwd();
+        if (trick.line === 3) {
+          trick.x = P.x - f.x * r;
+          trick.z = P.z - f.z * r;
+        } else {
+          trick.a += 0.9 + Math.random();
+          trick.x = P.x + Math.cos(trick.a) * r;
+          trick.z = P.z + Math.sin(trick.a) * r;
+        }
+        const l = Sound.hum(trick.x, trick.z, trick.line);
+        caption(["Someone is humming Silent Night", "The humming is nearer", "The humming is very near", "Humming"][trick.line], trick.x, trick.z);
+        trick.next = t + l + 1.5;
+        trick.line++;
+        return false;
+      },
+      end() {
+        Sound.hush();
+      }
+    },
+    whisper: {
+      start() {
+        if (!farOff(14)) return false;
+        const s = Math.random() < 0.5 ? -1 : 1, r = Math.cos(P.yaw), q = -Math.sin(P.yaw);
+        Sound.whisper(s);
+        caption(`A whisper at your ${s < 0 ? "left" : "right"} ear: “${["still here", "he knows", "do not turn round", "stay with us", "that was not the wind"][Math.random() * 5 | 0]}”`);
+        capT = 3.4;
+        const p = puffs.find((p2) => p2.t > 1.5), f = fwd();
+        if (p) {
+          p.t = 0;
+          p.s.position.set(cam.position.x + r * s * 0.42 + f.x * 0.15, cam.position.y - 0.05, cam.position.z + q * s * 0.42 + f.z * 0.15);
+          p.v.set(f.x * 0.7 - r * s * 0.15, 0.08, f.z * 0.7 - q * s * 0.15);
+        }
+        return true;
+      },
+      // and breath that is not yours
+      step: (dt, t) => t > 3
+    },
+    // Three knocks on a trunk. Then an answer from the other side, closer.
+    knock: {
+      start() {
+        if (!farOff(16)) return false;
+        trick.a = Math.random() * 6.283;
+        trick.n = 0;
+        return true;
+      },
+      step(dt, t) {
+        if (t < [0.1, 3.4, 99][trick.n]) return t > 6;
+        const r = trick.n ? 4.5 : 13, a = trick.a + trick.n * 3.1416, x = P.x + Math.cos(a) * r, z = P.z + Math.sin(a) * r;
+        trick.n++;
+        Sound.knock(x, z);
+        caption(trick.n > 1 ? "Three knocks answer" : "Three knocks on wood", x, z);
+        return false;
+      }
+    }
+  };
+  function stepTricks(dt) {
+    const e = trick.path[trick.path.length - 1];
+    if (!e || Math.hypot(e.x - P.x, e.z - P.z) > 0.3) {
+      const l = e ? Math.hypot(e.x - P.x, e.z - P.z) : 0;
+      trick.path.push({ x: P.x, z: P.z, s: e ? e.s + l : 0, a: e ? Math.atan2(e.x - P.x, e.z - P.z) : 0 });
+      if (trick.path.length > 60) trick.path.shift();
+    }
+    if (stray.on) {
+      const dx = stray.x - P.x, dz = stray.z - P.z, d = Math.hypot(dx, dz) || 0.01, seen = facing(stray.x, stray.z) > 0.3 && d < 32;
+      stray.t -= dt;
+      if (d < 0.95) {
+        P.x = stray.x - dx / d * 0.95;
+        P.z = stray.z - dz / d * 0.95;
+      }
+      if (!seen) {
+        stray.g.rotation.y = Math.atan2(-dx, -dz);
+        stray.far = d > 24 ? stray.far + dt : 0;
+        if (stray.far > 14) {
+          const q = spot(11, 17, -1, 0.1);
+          if (q) putStray(q);
+        } else if (stray.t < 0 && d > 5.2) {
+          stray.t = 1.8 + Math.random() * 2;
+          const m = Math.min(d - 4, 2 + Math.random() * 1.5), x = stray.x - dx / d * m, z = stray.z - dz / d * m;
+          if (Nav.costAt(x, z) && Math.hypot(x - GX, z - 47) > 6) {
+            stray.x = x;
+            stray.z = z;
+            stray.g.position.set(x, groundY(x, z), z);
+            if (d < 13) {
+              Sound.rustle(x, z, 0.35);
+              caption("Something heavy slides through the snow", x, z);
+            }
+          }
+        }
+      }
+    }
+    if (S.state === "chase" || S.state === "stun") {
+      if (trick.now) stopTrick();
+      trick.wait = Math.max(trick.wait, 13);
+      return;
+    }
+    if (trick.now) {
+      trick.t += dt;
+      if (TRICKS[trick.now].step(dt, trick.t)) stopTrick();
+      return;
+    }
+    if ((trick.wait -= dt) > 0 || S.state === "search" || script.length > 1 || sayT > 1) return;
+    if (!trick.bag.length) trick.bag = ["cut", "stand", "follow", "hum", "stand", "whisper", "knock", "cut", "follow"].sort(() => Math.random() - 0.5);
+    const i = trick.bag.findIndex((k) => k !== trick.last && TRICKS[k].start());
+    if (i < 0) {
+      trick.wait = 1.2;
+      if (trick.bag.every((k) => k === trick.last)) trick.bag = [];
+      return;
+    }
+    trick.now = trick.last = trick.bag.splice(i, 1)[0];
+    trick.t = 0;
+  }
+  function stopTrick() {
+    var _a, _b;
+    (_b = (_a = TRICKS[trick.now]).end) == null ? void 0 : _b.call(_a);
+    trick.now = null;
+    trick.wait = (13 + Math.random() * 13) * (1 - P.found * 0.15);
+  }
   const events = {
     spotted() {
       P.spotted++;
@@ -1018,6 +1313,7 @@ const Game = {};
     },
     caught() {
       if (state !== "play") return;
+      resetTricks();
       state = "caught";
       scene_t = 0;
       mapOpen = false;
@@ -1031,6 +1327,7 @@ const Game = {};
   };
   function escape() {
     state = "escape";
+    resetTricks();
     scene_t = 0;
     $("hud").hidden = true;
     $("touch").hidden = true;
@@ -1048,7 +1345,7 @@ const Game = {};
     (_a = document.exitPointerLock) == null ? void 0 : _a.call(document);
     show("end");
     $("end-h").textContent = won ? "Home for Christmas" : ["You got sleighed", "Yule be sorry", "Tree-mendously dead"][Math.random() * 3 | 0];
-    $("end-p").textContent = won ? "The farm goes dark in the mirror. There is a present on the passenger seat, and the tag has your name on it." : ["He nets you, ties you and stands you up in row nine. Forty dollars, or nearest offer.", "By morning there is one more tree on the lot. It hums when nobody is looking.", "The gift shop has a lovely new wreath. It is wearing your scarf.", "The elves give your performance a six. Your scream carried nicely."][Math.random() * 4 | 0];
+    $("end-p").textContent = won ? "The farm goes dark in the mirror. There is a present on the passenger seat, and the tag has your name on it. The paper is still wet." : ["He nets you, ties you and stands you up in row nine. Forty dollars, or nearest offer.", "By morning there is one more tree on the lot. It hums when nobody is looking.", "The gift shop has a lovely new wreath. It is wearing your scarf.", "There is a new snowman at the end of the row. It is wearing your boots.", "The elves give your performance a six. Your scream carried nicely."][Math.random() * 5 | 0];
     const best = store.get("best", {});
     let rec = false;
     if (won && (!best[level] || P.time < best[level])) {
@@ -1076,6 +1373,7 @@ const Game = {};
     }
     stepDecor(dt);
     stepWatchers(dt);
+    stepTricks(dt);
     stepShots(dt);
     stepShards(dt);
     const d = Math.hypot(S.x - P.x, S.z - P.z);
@@ -1187,7 +1485,7 @@ const Game = {};
       torchTarget.position.lerp(tmp, torchTarget.position.distanceTo(tmp) > 14 ? 1 : Math.min(1, dt * 14));
       if (near > 0.45 && Math.random() < dt * 5 * near) flick = 0.25;
       flick = lerp(flick, 1, Math.min(1, dt * 9));
-      torch.intensity = P.light && state !== "end" ? 44 * flick : 0;
+      torch.intensity = P.light && state !== "end" ? 44 * flick * trick.torch : 0;
     } else if (state === "caught") {
       scene_t += dt;
       const k = clamp(scene_t / 0.22, 0, 1), dx = S.x - P.x, dz = S.z - P.z, d = Math.hypot(dx, dz) || 1, r = lerp(d, 0.78 - clamp(scene_t - 0.65, 0, 0.5) * 0.7, k), ux = dx / d, uz = dz / d;
@@ -1283,19 +1581,22 @@ const Game = {};
       p.color.set(o.c).lerp(RED, hunt * 0.92);
       p.distance = o.d;
       const fl = o.flicker === 2 ? 0.75 + Math.sin(t * 11) * 0.1 + Math.sin(t * 23.7) * 0.12 : o.flicker ? Math.sin(t * 2.3) + Math.sin(t * 7.1) > 1.5 ? 0.25 : 1 : 1;
-      p.intensity = o.i * fl * clamp((edge2 - l[i][0]) / 4, 0, 1) * clamp((40 - l[i][0]) / 8, 0, 1);
+      p.intensity = o.i * fl * clamp((edge2 - l[i][0]) / 4, 0, 1) * clamp((40 - l[i][0]) / 8, 0, 1) * trick.power;
     });
-    for (const q of W.tints) q.m.color.copy(q.c).lerp(RED, hunt * 0.92).multiplyScalar(q.k);
+    for (const q of W.tints) q.m.color.copy(q.c).lerp(RED, hunt * 0.92).multiplyScalar(q.k * trick.power);
     scene.fog.color.setRGB(lerp(0.0116, 0.075, hunt), lerp(0.0159, 6e-3, hunt), lerp(0.0212, 0.012, hunt));
     W.beaconMat.color.setRGB(1.5, lerp(1.4, 0.1, hunt), lerp(1.4, 0.08, hunt));
     W.bulbMat.color.setRGB(2.1, lerp(1.9, 0.12, hunt), lerp(1.9, 0.1, hunt));
     W.star.material.color.setRGB(2.2, lerp(1.5, 0.1, hunt), lerp(0.75, 0.08, hunt));
+    if (trick.power < 1) {
+      for (const m of [W.beaconMat, W.bulbMat, W.star.material]) m.color.multiplyScalar(0.03 + trick.power * 0.97);
+    }
     W.star.rotation.y = t * 0.25;
-    const sy = groundY(S.root.position.x, S.root.position.z);
-    santaLight.position.set(S.root.position.x + Math.sin(S.yaw) * 0.7, sy + 1.5, S.root.position.z + Math.cos(S.yaw) * 0.7);
+    const who = ghost.on ? ghost.g : S.root, sy = groundY(who.position.x, who.position.z);
+    santaLight.position.set(who.position.x + Math.sin(who.rotation.y) * 0.7, sy + 1.5, who.position.z + Math.cos(who.rotation.y) * 0.7);
     santaLight.intensity = state === "caught" ? 0.5 : home() ? 0 : 2.2 + S.pose * 3;
     {
-      const sx = S.root.position.x, sz = S.root.position.z, a = S.root.rotation.y + 2.5;
+      const sx = who.position.x, sz = who.position.z, a = who.rotation.y + 2.5;
       santaRim.position.set(sx + Math.sin(a) * 0.9, sy + 2.1, sz + Math.cos(a) * 0.9);
       santaRim.intensity = state === "caught" ? 3 : home() ? 0 : 5;
     }
@@ -1305,7 +1606,7 @@ const Game = {};
     }
     W.neon.forEach((m, i) => {
       const f = Math.sin(t * 2.1 + i * 2) + Math.sin(t * 13.7 + i) > 1.72 ? 0.2 : 1;
-      m.material.color.copy(m.userData.c).multiplyScalar(f);
+      m.material.color.copy(m.userData.c).multiplyScalar(f * trick.power);
     });
     {
       const no = t % 5.5 > 3.6;
@@ -1478,6 +1779,24 @@ const Game = {};
     g.drawImage(mapBase, 0, 0);
     g.lineWidth = 6;
     g.strokeStyle = "#a3231b";
+    if (trick.now === "follow" || P.found && Math.sin(P.time * 0.21) > 0.55) {
+      const x = X(P.x + Math.sin(P.yaw) * 4.2), y = X(P.z + Math.cos(P.yaw) * 4.2);
+      g.strokeStyle = "#1d1a18";
+      g.lineWidth = 4;
+      g.beginPath();
+      g.arc(x, y - 17, 6, 0, 7);
+      g.moveTo(x, y - 11);
+      g.lineTo(x, y + 6);
+      g.lineTo(x - 7, y + 18);
+      g.moveTo(x, y + 6);
+      g.lineTo(x + 7, y + 18);
+      g.moveTo(x - 9, y - 9);
+      g.lineTo(x, y - 5);
+      g.lineTo(x + 9, y - 13);
+      g.stroke();
+      g.lineWidth = 6;
+      g.strokeStyle = "#a3231b";
+    }
     for (const it of items) if (it.taken) {
       const x = X(it.at.x), y = X(it.at.z) + 40;
       g.beginPath();
@@ -1609,10 +1928,12 @@ const Game = {};
     Sound.ear.x = cam.position.x;
     Sound.ear.z = cam.position.z;
     Sound.ear.yaw = P.yaw;
-    Sound.music(dt, W.beacon, state === "play" ? threat : state === "caught" ? 0 : 0.3);
+    Sound.music(dt, W.beacon, state === "play" ? threat : state === "caught" ? 0 : 0.3, state === "play" ? P.found : 0, trick.power);
+    const eerie = state === "play" ? clamp(0.22 + P.found * 0.16 + (trick.now ? 0.25 : 0) + near * 0.3, 0, 1) * (S.state === "chase" ? 0.3 : 1) : state === "menu" ? 0.3 : 0;
+    Sound.dread(dt, eerie, state === "play" && S.state !== "chase" ? Math.max(near * 0.9, trick.power < 0.05 ? 1 : 0, ghost.on ? 0.8 : 0) : 0);
     const u = post.fin.uniforms;
     u.time.value = total % 97;
-    u.dread.value = threat;
+    u.dread.value = Math.max(threat, eerie * 0.45);
     if (state !== "caught") comic = Math.max(0, comic - dt * 1.5);
     u.comic.value = calm ? comic * 0.4 : comic;
     if (slamT > 0 && (slamT -= dt) <= 0) $("slam").className = "off";
@@ -1627,7 +1948,7 @@ const Game = {};
     if (state !== "end" || fade < 0.99) post.draw();
     if (state === "play") tune(raw);
   }
-  Object.defineProperties(Game, Object.getOwnPropertyDescriptors({ air, toMenu, card, start, frame, keys, draw: () => post.draw(), use, toss, get state() {
+  Object.defineProperties(Game, Object.getOwnPropertyDescriptors({ trick, TRICKS, stray, ghost, stopTrick, air, toMenu, card, start, frame, keys, draw: () => post.draw(), use, toss, get state() {
     return state;
   }, get items() {
     return items;

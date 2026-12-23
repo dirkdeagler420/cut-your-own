@@ -1800,6 +1800,33 @@ uniform sampler2D mask,mud;varying vec3 vWP;float wet;
   fp.count = 0;
   scene.add(fp);
   let fi = 0;
+  const pale = new THREE.InstancedMesh(fp.geometry, new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, map: canvasTex(32, 64, (g) => {
+    const q = (x, y, a, b) => {
+      g.fillStyle = "#e8f0ff";
+      g.beginPath();
+      g.ellipse(x, y, a, b, 0, 0, 7);
+      g.fill();
+    };
+    q(16, 20, 9, 16);
+    q(16, 50, 7, 9);
+    g.globalCompositeOperation = "destination-out";
+    for (let i = 0; i < 26; i++) q(Math.random() * 32, Math.random() * 64, 1.5 + Math.random() * 2, 1 + Math.random());
+  }) }), 60);
+  pale.frustumCulled = false;
+  pale.count = 0;
+  scene.add(pale);
+  let pi = 0;
+  W.palePrint = (x, z, yaw, size) => {
+    const s = slopeAt(x, z);
+    v3.set(-s.x, 1, -s.z).normalize();
+    q2.setFromUnitVectors(UP, v3);
+    e.set(0, yaw, 0, "XYZ");
+    qt.setFromEuler(e).premultiply(q2);
+    pale.setMatrixAt(pi % 60, m4.compose(v3.set(x, groundY(x, z) + 0.035, z), qt, sc.set(0.17 * size, 1, 0.38 * size)));
+    pi++;
+    pale.count = Math.min(60, pi);
+    pale.instanceMatrix.needsUpdate = true;
+  };
   W.print = (x, z, yaw, size) => {
     const s = slopeAt(x, z);
     v3.set(-s.x, 1, -s.z).normalize();
@@ -1815,6 +1842,8 @@ uniform sampler2D mask,mud;varying vec3 vWP;float wet;
   W.clearPrints = () => {
     fi = 0;
     fp.count = 0;
+    pi = 0;
+    pale.count = 0;
   };
   return W;
 }

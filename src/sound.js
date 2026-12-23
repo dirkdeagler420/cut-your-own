@@ -1,7 +1,7 @@
 // Every sound in the game is synthesised here with Web Audio. No audio files.
 const Sound = (() => {
   let ctx = null, master, wet, noiseBuf, volume = 0.8;
-  let wind, howl, box, boxPan, chase, breath;
+  let wind, howl, drone, humOut, gustNow = 0, dreadT = 0, box, boxPan, chase, breath;
   const ear = { x: 0, z: 0, yaw: 0 };
   const rnd = (a, b) => a + Math.random() * (b - a);
   const midi = n => 440 * Math.pow(2, (n - 69) / 12);
@@ -50,6 +50,12 @@ const Sound = (() => {
     const cw = ctx.createGain(); cw.gain.value = 0.3; chase.connect(cw); cw.connect(wet);
     breath = ctx.createGain(); breath.connect(master);
     castBells();
+    // Under everything: two low notes that do not agree, and a thin cluster of high ones like a wet finger on glass
+    { const g = ctx.createGain(), hi = ctx.createGain(), lp = ctx.createBiquadFilter(); g.gain.value = hi.gain.value = 0; lp.type = 'lowpass'; lp.frequency.value = 260; lp.connect(g); g.connect(master); hi.connect(master); hi.connect(wet);
+      for (const [f, a] of [[55, 0.5], [58.3, 0.5], [110.6, 0.22], [116.9, 0.2]]) { const o = ctx.createOscillator(), v = ctx.createGain(); o.type = 'sawtooth'; o.frequency.value = f; v.gain.value = a; o.connect(v); v.connect(lp); o.start(); }
+      [1174.7, 1251, 1318.5, 1864.7].forEach((f, i) => { const o = ctx.createOscillator(), v = ctx.createGain(), l = ctx.createOscillator(), d = ctx.createGain(); o.frequency.value = f; v.gain.value = 0.25; l.frequency.value = 0.09 + i * 0.037; d.gain.value = 0.25; l.connect(d); d.connect(v.gain); o.connect(v); v.connect(hi); o.start(); l.start(); });
+      drone = { g, hi }; }
+    humOut = ctx.createGain(); humOut.connect(master); { const w = ctx.createGain(); w.gain.value = 0.7; humOut.connect(w); w.connect(wet); }
   }
 
   function pan(v) {
@@ -133,8 +139,46 @@ const Sound = (() => {
     // A gust: the wind swells, whistles, and hisses with loose snow. side is where it comes from, -1 to 1.
     gust(g, side) {
       if (!ctx || !howl) return; const t = ctx.currentTime, k = 0.18;
-      wind.gain.cancelScheduledValues(t); wind.gain.setTargetAtTime(0.32 + g * 0.62, t, k); howl.a.gain.setTargetAtTime(g * g * 0.5, t, k); howl.b.gain.setTargetAtTime(g * 0.05, t, k); howl.bp.frequency.setTargetAtTime(330 + g * 330, t, 0.35); if (howl.p.pan) howl.p.pan.setTargetAtTime(side * 0.6, t, 0.3);
+      gustNow = g; dreadT = 0; howl.a.gain.setTargetAtTime(g * g * 0.5, t, k); howl.b.gain.setTargetAtTime(g * 0.05, t, k); howl.bp.frequency.setTargetAtTime(330 + g * 330, t, 0.35); if (howl.p.pan) howl.p.pan.setTargetAtTime(side * 0.6, t, 0.3);
     },
+    // level: how wrong things feel. hush: how far the wind drops, which it does when he is close.
+    dread(dt, level, hush) {
+      if (!ctx || (dreadT -= dt) > 0) return; dreadT = 0.2; const t = ctx.currentTime;
+      drone.g.gain.setTargetAtTime(0.2 * level, t, 0.8); drone.hi.gain.setTargetAtTime(0.02 * level * level, t, 1.4); wind.gain.cancelScheduledValues(t); wind.gain.setTargetAtTime((0.32 + gustNow * 0.62) * (1 - hush * 0.8), t, gustNow ? 0.25 : 0.9);
+    },
+    powerDown() {
+      if (!ctx) return; const o = strip(0.5, 0, 0.6), t = ctx.currentTime, lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 700; lp.connect(o);
+      for (const f of [120, 180.7]) tone(lp, t + 1.1, 'sawtooth', f, 0.02, 0.35, 1.9, 24); burst(o, t + 1.1, 'lowpass', 500, 0.9, 0.002, 1.5, 0.12); tone(o, t + 1.1, 'sine', 90, 0.003, 0.9, 0.4, 30);
+    },
+    powerUp() {
+      if (!ctx) return; const o = strip(0.42, 0, 0.6), t = ctx.currentTime, bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 0.8; bp.connect(o);
+      burst(o, t, 'lowpass', 900, 0.9, 0.002, 1.6, 0.1); for (const f of [100, 200.8, 301]) tone(bp, t, 'sawtooth', f, 0.01, 0.5, 0.55);
+    },
+    // Someone lets a breath out, close by
+    exhale(x, z) {
+      if (!ctx) return; const s = place(x, z, 12), o = strip(0.75 * s.g, s.p, 0.06), t = ctx.currentTime, f = burst(o, t, 'bandpass', 900, 1.1, 0.35, 0.9, 1.3); f.frequency.setValueAtTime(900, t); f.frequency.exponentialRampToValueAtTime(380, t + 1.5);
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 320; lp.connect(o); const v = tone(lp, t + 0.1, 'sawtooth', 41, 0.4, 0.5, 1.0, 33); v.detune.value = rnd(-60, 60);
+    },
+    // Words with the voice taken out, right at one ear
+    whisper(side) {
+      if (!ctx) return; const o = strip(0.7, side * 0.95, 0.03), t = ctx.currentTime; let a = t;
+      for (let i = 0; i < 6; i++) { const l = rnd(0.12, 0.24); if (i % 2 === 0) burst(o, a, 'bandpass', rnd(4200, 6200), 1.4, 0.03, 0.5, 0.1); const f1 = burst(o, a + 0.05, 'bandpass', rnd(450, 850), 5, 0.04, 1.6, l), f2 = burst(o, a + 0.05, 'bandpass', rnd(1300, 2500), 7, 0.04, 1.3, l); f1.frequency.linearRampToValueAtTime(rnd(400, 800), a + l); f2.frequency.linearRampToValueAtTime(rnd(1200, 2300), a + l); a += l + rnd(0.03, 0.14); }
+    },
+    knock(x, z) { if (!ctx) return; const s = place(x, z, 34), o = strip(0.9 * s.g, s.p, 0.5), t = ctx.currentTime; for (let i = 0; i < 3; i++) { const a = t + i * 0.42; burst(o, a, 'bandpass', 430, 5, 0.002, 2.4, 0.07); tone(o, a, 'sine', 205, 0.002, 0.9, 0.09, 150); } },
+    // A second pair of boots, matched to yours
+    follow(x, z) { if (!ctx) return; const s = place(x, z, 17), o = strip(1.1 * s.g, s.p, 0.1), t = ctx.currentTime; tone(o, t, 'sine', 72, 0.005, 0.8, 0.16, 38); burst(o, t + 0.01, 'bandpass', rnd(700, 1000), 0.8, 0.025, 1, 0.16); burst(o, t + 0.05, 'highpass', 3000, 0.6, 0.03, 0.25, 0.13); },
+    // The air closing where something stood
+    vanish() { if (!ctx) return; const o = strip(0.5, 0, 0.5), t = ctx.currentTime, f = burst(o, t, 'bandpass', 300, 1.5, 0.36, 1.1, 0.05); f.frequency.setValueAtTime(260, t); f.frequency.exponentialRampToValueAtTime(2800, t + 0.38); tone(o, t + 0.38, 'sine', 58, 0.004, 1, 0.7, 26); },
+    // Silent Night (F. X. Gruber, 1818), hummed through closed lips, a little flat. Returns how long the phrase lasts.
+    hum(x, z, n) {
+      const part = CAROL[n % CAROL.length], beat = 0.64, len = part.reduce((a, q) => a + q[1], 0) * beat; if (!ctx) return len;
+      const s = place(x, z, 30), t = ctx.currentTime + 0.05, o = ctx.createGain(), pn = pan(s.p), os = ctx.createOscillator(), o2 = ctx.createOscillator(), h = ctx.createGain(), lp = ctx.createBiquadFilter(), nose = ctx.createBiquadFilter(), v = ctx.createOscillator(), vg = ctx.createGain(), e = ctx.createGain();
+      humOut.gain.cancelScheduledValues(t); humOut.gain.setValueAtTime(1, t); o.gain.value = 0.07 + 0.25 * s.g; os.type = 'triangle'; o2.type = 'sawtooth'; h.gain.value = 0.16; lp.type = 'lowpass'; lp.frequency.value = 900; nose.type = 'peaking'; nose.frequency.value = 280; nose.gain.value = 7; nose.Q.value = 1.2;
+      v.frequency.value = 5.1; vg.gain.value = 4; v.connect(vg); vg.connect(os.frequency); vg.connect(o2.frequency); os.connect(lp); o2.connect(h); h.connect(lp); lp.connect(nose); nose.connect(e); e.connect(o); o.connect(pn); pn.connect(humOut); e.gain.setValueAtTime(0.0001, t);
+      let a = t; for (const [m, b] of part) { const f = midi(m) * (0.982 + rnd(-0.006, 0.006)), l = b * beat; for (const q of [os, o2]) a === t ? q.frequency.setValueAtTime(f * 0.96, a) : 0; for (const q of [os, o2]) q.frequency.setTargetAtTime(f, a, 0.045); e.gain.setTargetAtTime(0.5, a, 0.06); e.gain.setTargetAtTime(0.22, a + l * 0.72, 0.09); a += l; }
+      e.gain.setTargetAtTime(0.0001, a - 0.1, 0.09); for (const q of [os, o2, v]) { q.start(t); q.stop(a + 0.6); } return len;
+    },
+    hush() { if (ctx) humOut.gain.setTargetAtTime(0, ctx.currentTime, 0.02); },
     rustle(x, z, loud = 1) {
       if (!ctx) return;
       const s = place(x, z, 26); if (!s.g) return;
@@ -294,20 +338,20 @@ const Sound = (() => {
     },
 
     // Called every frame: schedules the music box and the chase ostinato.
-    music(dt, boxAt, threat) {
+    music(dt, boxAt, threat, found = 0, power = 1) {
       if (!ctx) return;
       const now = ctx.currentTime, s = place(boxAt.x, boxAt.z, 72);
-      box.gain.setTargetAtTime(0.02 + 0.3 * s.g * (1 - threat), now, 0.3);
+      box.gain.setTargetAtTime((0.02 + 0.3 * s.g * (1 - threat)) * (power > 0.05 ? 1 : 0), now, power > 0.05 ? 0.3 : 0.7);
       if (boxPan.pan) boxPan.pan.setTargetAtTime(s.p * 0.7, now, 0.1);
       chase.gain.setTargetAtTime(threat > 0.6 ? 0.34 : 0, now, threat > 0.6 ? 0.15 : 0.9);
       if (nextBox < now) nextBox = now + 0.1;
       while (nextBox < now + 0.25) {
-        const [n, l] = JINGLE[jb % JINGLE.length];
+        const [n0, l] = JINGLE[jb % JINGLE.length], n = found && (n0 === 64 || n0 === 69) ? n0 - 1 : n0; // once you start taking things, it plays in a minor key
         if (n && Math.random() > 0.05) {
-          const f = midi(n + 12) * (1 + Math.sin(jb * 1.7) * 0.012);
+          const f = midi(n + 12) * (1 + Math.sin(jb * 1.7) * (0.012 + found * 0.006)) * (1 - found * 0.03);
           tone(box, nextBox, 'sine', f, 0.003, 0.55, 1.5); tone(box, nextBox, 'sine', f * 3.98, 0.002, 0.1, 0.35);
         }
-        nextBox += l * 0.37 * (1 + rnd(0, 0.06)); jb++;
+        nextBox += l * 0.37 * (1 + rnd(0, 0.06) + found * 0.16); jb++;
       }
       if (threat > 0.6) {
         if (nextChase < now) { nextChase = now + 0.05; cb = 0; }
@@ -323,6 +367,7 @@ const Sound = (() => {
     },
   };
   let nextBox = 0, jb = 0, nextChase = 0, cb = 0;
+  const CAROL = [[[67,1.5],[69,.5],[67,1],[64,3]], [[74,2],[74,1],[71,3]], [[72,2],[72,1],[67,3]], [[69,2],[69,1],[72,1.5],[71,.5],[69,1]]];
   // Jingle Bells (J. Pierpont, 1857): [midi note, beats]
   const JINGLE = [[64,1],[64,1],[64,2],[64,1],[64,1],[64,2],[64,1],[67,1],[60,1.5],[62,.5],[64,4],
     [65,1],[65,1],[65,1.5],[65,.5],[65,1],[64,1],[64,1],[64,.5],[64,.5],[64,1],[62,1],[62,1],[64,1],[62,2],[67,2],[0,5]];
