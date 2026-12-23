@@ -49,6 +49,7 @@ const Sound = (() => {
     chase = ctx.createGain(); chase.gain.value = 0; chase.connect(master);
     const cw = ctx.createGain(); cw.gain.value = 0.3; chase.connect(cw); cw.connect(wet);
     breath = ctx.createGain(); breath.connect(master);
+    castBells();
   }
 
   function pan(v) {
@@ -84,6 +85,29 @@ const Sound = (() => {
     env(g, t, a, peak, d); o.connect(g); g.connect(out); o.start(t); o.stop(t + a + d + 0.05);
     return o;
   }
+  /* Sleigh bells. Each is a small brass shell with a loose pellet inside, so one shake is dozens of tiny knocks, not one note.
+     Every bell on the strap rings at its own set of pitches, each split into a close pair that shimmers. A few shakes are worked out once and reused. */
+  const thump = new Float32Array(257).map((_, i) => Math.tanh((i / 128 - 1) * 2.4) * 0.95);
+  const shakes = [[], []];
+  function castBells() {
+    const sr = ctx.sampleRate, strap = Array.from({ length: 13 }, (_, i) => { const f = 2500 * Math.pow(2, i / 12 * 1.1) * rnd(0.97, 1.03); return { f, modes: [[1, 1, 0.12], [1.007 + rnd(0, 0.006), 0.7, 0.1], [1.53 + rnd(-0.04, 0.04), 0.8, 0.075], [2.09 + rnd(-0.05, 0.05), 0.6, 0.055], [2.74 + rnd(-0.06, 0.06), 0.45, 0.036]] }; });
+    const shake = (secs, knocks, swings) => {
+      const n = Math.floor(sr * secs), buf = ctx.createBuffer(1, n, sr), out = buf.getChannelData(0), hit = new Float32Array(n);
+      for (const b of strap) {
+        hit.fill(0); const loud = rnd(0.5, 1);
+        for (const [at, w, spread] of swings) { const m = Math.round(knocks * w * rnd(0.6, 1.4)); for (let i = 0; i < m; i++) { const q = Math.floor((at + rnd(0, 0.02) - Math.log(1 - Math.random() * 0.98) * spread) * sr); if (q < n) hit[q] += (Math.random() < 0.5 ? -1 : 1) * loud * w * rnd(0.25, 1) * Math.exp(-(q / sr - at) * 5); } }
+        for (const [r, g, decay] of b.modes) { const f = b.f * r; if (f > sr * 0.45) continue; const d = Math.exp(-1 / (decay * rnd(0.85, 1.15) * sr)), c = 2 * d * Math.cos(6.28318 * f / sr), e = d * d, a = g * Math.sin(6.28318 * f / sr); let y1 = 0, y2 = 0; for (let i = 0; i < n; i++) { const y = hit[i] * a + c * y1 - e * y2; y2 = y1; y1 = y; out[i] += y; } }
+      }
+      let top = 0; for (let i = 0; i < n; i++) top = Math.max(top, Math.abs(out[i])); const tail = sr * 0.12; for (let i = 0; i < n; i++) out[i] *= 0.9 / top * Math.min(1, (n - i) / tail); return buf;
+    };
+    // One at a time, so that starting the game does not hitch on a slow phone
+    const next = i => { if (i > 6) return; if (i % 2) shakes[1].push(shake(0.6, 2.2, [[0, 0.7, 0.05]])); else shakes[0].push(shake(0.85, 4, [[0, 1, 0.035], [rnd(0.1, 0.14), 0.55, 0.045]])); setTimeout(next, 60, i + 1); }; setTimeout(next, 60, 0);
+  }
+  // Far away the high shimmer is lost first, leaving a dull chink
+  function jingle(s, t, loud, kind) {
+    const list = shakes[kind]; if (!list.length) return; const n = ctx.createBufferSource(), lp = ctx.createBiquadFilter(); n.buffer = list[Math.random() * list.length | 0]; n.playbackRate.value = rnd(0.96, 1.04);
+    lp.type = 'lowpass'; lp.Q.value = 0.3; lp.frequency.value = 2600 + 11000 * s.g; n.connect(lp); lp.connect(strip(loud * rnd(0.8, 1.1) * s.g, s.p, 0.35)); n.start(t);
+  }
   // Loudness and pan of a point in the world, relative to the player's head.
   function place(x, z, range) {
     const dx = x - ear.x, dz = z - ear.z, d = Math.hypot(dx, dz) || 0.01;
@@ -117,18 +141,19 @@ const Sound = (() => {
       const o = strip(0.4 * s.g * loud, s.p, 0.15), t = ctx.currentTime;
       for (let i = 0; i < 4; i++) burst(o, t + i * 0.045 + rnd(0, 0.03), 'bandpass', rnd(2600, 5200), 1.2, 0.02, 0.6, 0.12);
     },
-    santaStep(x, z, hard) {
+    // His footfall: a heavy boot with a lot of man on top of it, then the strap of bells swinging to catch up.
+    santaStep(x, z, hard, speed = 2) {
       if (!ctx) return;
       const s = place(x, z, 40); if (!s.g) return;
-      const t = ctx.currentTime, o = strip((hard ? 0.95 : 0.6) * s.g, s.p, 0.25);
-      tone(o, t, 'sine', 80, 0.006, 1, 0.16, 32);
-      burst(o, t, 'bandpass', 1100, 0.8, 0.015, 0.8, 0.13);
-      // sleigh bells, out of tune with each other
-      for (let i = 0; i < 5; i++) {
-        const f = rnd(4200, 7400);
-        tone(o, t + rnd(0, 0.07), 'triangle', f, 0.002, 0.13, rnd(0.08, 0.26));
-        tone(o, t + rnd(0, 0.07), 'sine', f * 1.507, 0.002, 0.06, 0.12);
-      }
+      const t = ctx.currentTime, o = strip((hard ? 1.15 : 0.85) * s.g, s.p, 0.22), body = ctx.createWaveShaper(), k = rnd(0.94, 1.06);
+      // Driving the low notes hard adds overtones, so that small speakers still give the thud some weight
+      body.curve = thump; body.connect(o);
+      tone(body, t, 'sine', 66 * k, 0.004, 0.95, hard ? 0.32 : 0.42, 27);
+      tone(body, t, 'triangle', 120 * k, 0.003, 0.42, 0.12, 42);
+      burst(o, t, 'lowpass', 190, 0.8, 0.006, 1.1, 0.2);
+      burst(o, t + 0.018, 'bandpass', rnd(620, 820), 0.7, 0.02, 0.4, 0.15); // snow packing down under the boot
+      jingle(s, t + 0.03, hard ? 0.44 : 0.3, 0);
+      jingle(s, t + clamp(0.77 / Math.max(speed, 1), 0.16, 0.45), hard ? 0.24 : 0.15, 1); // and back again as the other leg swings through
     },
     laugh(x, z, big) {
       if (!ctx) return;

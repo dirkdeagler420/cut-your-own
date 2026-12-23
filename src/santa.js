@@ -194,7 +194,7 @@ function buildSanta(scene, W) {
   }
   function finish(dt) {
     const p = S.phase; S.phase += S.speed * dt * 2.05;
-    if (Math.floor(p / Math.PI) !== Math.floor(S.phase / Math.PI) && S.speed > 0.4) { S.stepSide *= -1; Sound.santaStep(S.x, S.z, S.state === 'chase'); if (!packed(S.x, S.z)) W.print(S.x + Math.cos(S.yaw) * 0.15 * S.stepSide, S.z - Math.sin(S.yaw) * 0.15 * S.stepSide, S.yaw + Math.PI, 1.35); }
+    if (Math.floor(p / Math.PI) !== Math.floor(S.phase / Math.PI) && S.speed > 0.4) { S.stepSide *= -1; Sound.santaStep(S.x, S.z, S.state === 'chase', S.speed); if (!packed(S.x, S.z)) W.print(S.x + Math.cos(S.yaw) * 0.15 * S.stepSide, S.z - Math.sin(S.yaw) * 0.15 * S.stepSide, S.yaw + Math.PI, 1.35); }
     S.animate(dt);
   }
   S.animate = dt => {
