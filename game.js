@@ -17,8 +17,19 @@ const Game = {};
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const touch = matchMedia("(pointer: coarse)").matches;
   const opt = { vol: 0.8, sens: 1, bright: 1.2, caps: true, ...store.get("opt", {}) };
-  const cfg = { patrol: 2.4, search: 3.4, chase: 4.25, anger: 0.12, notice: 1, memory: 3, track: 12, stalk: 0.55, windup: 1.1, stun: 4 };
-  const FARM = { breath: 5.2, rest: 10, balls: 2, carry: 3, onTrees: 9, watchers: 10, torch: 75, warm: 40, fix: 10, elf: 3.7, elfCool: 18, elfShout: 32, scream: 60 };
+  const LEVEL = {
+    // him: how fast he goes, how quickly he notices, how long he remembers.
+    // farm: everything else that makes a run hard. Times in seconds, distances in metres. On Nice the torch never fades.
+    nice: {
+      him: { patrol: 1.9, search: 2.9, chase: 3.9, anger: 0.1, notice: 0.65, memory: 2.2, track: 4, stalk: 0.32, windup: 1.4, stun: 5 },
+      farm: { parts: ["keys", "battery", "gas"], breath: 6.2, rest: 8, balls: 3, carry: 5, onTrees: 16, watchers: 5, stir: 25, torch: Infinity, warm: 1, fix: 6.5, elf: 3.1, elfCool: 26, elfShout: 22, scream: 46 }
+    },
+    naughty: {
+      him: { patrol: 2.4, search: 3.4, chase: 4.25, anger: 0.12, notice: 1, memory: 3, track: 12, stalk: 0.55, windup: 1.1, stun: 4 },
+      farm: { parts: ["keys", "battery", "plugs", "gas"], breath: 5.2, rest: 10, balls: 2, carry: 3, onTrees: 9, watchers: 10, stir: 15, torch: 75, warm: 40, fix: 10, elf: 3.7, elfCool: 18, elfShout: 32, scream: 60 }
+    }
+  };
+  let level = "naughty", cfg = LEVEL.naughty.him, FARM = LEVEL.naughty.farm;
   const PARTS = [
     { id: "keys", name: "the keys", icon: '<circle cx="12" cy="19" r="7"/><path d="M19 19h15M28 19v6M33 19v5"/>' },
     { id: "battery", name: "the battery", icon: '<path d="M5 13h28v18H5zM10 13V8h5v5M23 13V8h5v5M10 21h6M22 21h6M25 18v6"/>' },
@@ -26,7 +37,7 @@ const Game = {};
     { id: "gas", name: "the gas can", icon: '<path d="M8 13h17l5 6v14H8zM13 13V8h8v5M27 14l6-7M14 20l9 9M23 20l-9 9"/>' }
   ];
   $("parts").innerHTML = PARTS.map((p) => `<svg viewBox="0 0 38 38" id="p-${p.id}"><title>${p.name}</title>${p.icon}</svg>`).join("");
-  let renderer, scene, cam, W, S, post, torch, torchTarget, moon, hemi, santaLight, santaRim, pool, puffs = [], puffT = 1, comic = 0, slamT = 0, tauntT = 6, moonAt = { x: 999, z: 0, t: 0 }, watchers = [], items = [], baubles = [], shots = [], shards = [], state = "load";
+  let renderer, scene, cam, W, S, post, torch, torchTarget, moon, hemi, santaLight, santaRim, pool, puffs = [], puffT = 1, comic = 0, slamT = 0, tauntT = 6, moonAt = { x: 999, z: 0, t: 0 }, watchers = [], stock = [], items = [], baubles = [], shots = [], shards = [], state = "load";
   const P = { x: 0, z: 43, yaw: 0, pitch: 0, crouch: false, light: true, lungs: 1, tired: false, time: 0, prints: [], pid: 0, balls: 3, found: 0, eye: 1.65, phase: 0, foot: 1, rest: 0, brushT: 0, spotted: 0, thrown: 0, fix: 0, crankT: 0 };
   Game.P = P;
   const keys = {}, stick = { x: 0, y: 0 };
@@ -210,7 +221,7 @@ const Game = {};
       ghost.head = b.getObjectByName("head");
     }
     const eg = new THREE.SphereGeometry(1, 8, 6);
-    for (let i = 0; i < FARM.watchers; i++) {
+    for (let i = 0; i < LEVEL.naughty.farm.watchers; i++) {
       const g = new THREE.Group(), t = new THREE.Mesh(W.treeGeo, W.treeMat), m = new THREE.MeshBasicMaterial({ color: 16752688, transparent: true });
       t.castShadow = true;
       t.scale.set(1.02, 0.98, 1.02);
@@ -226,8 +237,8 @@ const Game = {};
       scene.add(g);
       watchers.push({ g, m, x: 0, z: 0, t: 0, on: false, glow: 0 });
     }
-    items = PARTS.map((p) => ({ ...p, g: partModel(p.id), taken: false, at: null }));
-    items.forEach((i) => scene.add(i.g));
+    items = stock = PARTS.map((p) => ({ ...p, g: partModel(p.id), taken: false, at: null }));
+    stock.forEach((i) => scene.add(i.g));
     const ballG = new THREE.SphereGeometry(0.085, 14, 10);
     Game.ballM = new THREE.MeshStandardMaterial({ color: 13773342, metalness: 0.65, roughness: 0.2, emissive: 7999240, emissiveIntensity: 0.9 });
     for (let i = 0; i < 16; i++) {
@@ -260,13 +271,14 @@ const Game = {};
     toMenu();
     moonSetup();
     warm();
-    $("begin").disabled = false;
+    for (const b of ["nice", "naughty"]) $(b).disabled = false;
     status();
     requestAnimationFrame(loop);
   }
+  const best = (l) => l === "nice" ? store.get("best", {}).nice : store.get("record", 0);
   function status() {
-    const b = store.get("record", 0);
-    $("status").textContent = (b ? `Best escape: ${clock(b)}. ` : "") + "Contains jump scares. Best with headphones.";
+    const f = (l) => best(l) ? `Best escape on ${l[0].toUpperCase() + l.slice(1)}: ${clock(best(l))}. ` : "";
+    $("status").textContent = f("nice") + f("naughty") + "Contains jump scares. Best with headphones.";
   }
   const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
   function cookie() {
@@ -379,9 +391,16 @@ const Game = {};
     W.chain.visible = true;
     W.headlamps.color.set(2763302);
     W.tails.color.set(9047304);
+    items = stock.filter((i) => {
+      const on2 = FARM.parts.includes(i.id);
+      i.g.visible = on2;
+      $("p-" + i.id).style.display = on2 ? "" : "none";
+      return on2;
+    });
+    $("cold").hidden = FARM.torch === Infinity;
     let pick;
     do {
-      pick = [...PLACES].sort(() => Math.random() - 0.5).slice(0, PARTS.length);
+      pick = [...PLACES].sort(() => Math.random() - 0.5).slice(0, items.length);
     } while (pick.filter((p) => p.z > 20).length > 1 || pick.every((p) => p.x > -20) || pick.every((p) => p.x < 20));
     items.forEach((it, i) => {
       it.at = pick[i];
@@ -455,7 +474,10 @@ const Game = {};
     watchers.forEach((w) => w.g.visible = false);
     status();
   }
-  function start() {
+  function start(l = level) {
+    level = l;
+    cfg = LEVEL[l].him;
+    FARM = LEVEL[l].farm;
     Sound.init();
     Sound.setVolume(opt.vol);
     reset();
@@ -467,7 +489,7 @@ const Game = {};
     cam.clearViewOffset();
     resize();
     $("view").focus();
-    script = [[1.2, "Keys, battery, spark plugs, gas can. They have to be somewhere on this farm."], [6.5, touch ? "The big lit tree marks the middle. Tap Map to see the rest." : "The big lit tree marks the middle. Press M for the farm map."], [13, "Sleigh bells. In the dark. That is fine. That is probably fine."]];
+    script = [[1.2, (level === "nice" ? "Keys, battery, gas can." : "Keys, battery, spark plugs, gas can.") + " They have to be somewhere on this farm."], [6.5, touch ? "The big lit tree marks the middle. Tap Map to see the rest." : "The big lit tree marks the middle. Press M for the farm map."], [13, "Sleigh bells. In the dark. That is fine. That is probably fine."]];
   }
   function lock() {
     var _a, _b, _c;
@@ -691,7 +713,9 @@ const Game = {};
   }, () => {
     useHeld = false;
   });
-  $("begin").onclick = $("again").onclick = () => start();
+  $("nice").onclick = () => start("nice");
+  $("naughty").onclick = () => start("naughty");
+  $("again").onclick = () => start();
   $("resume").onclick = resume;
   $("quit").onclick = $("home").onclick = () => {
     Sound.resume();
@@ -799,7 +823,7 @@ const Game = {};
       if (d < 2.6 && (d < 0.9 || (dx * -Math.sin(P.yaw) + dz * -Math.cos(P.yaw)) / d > 0.55)) return { it, text: "Take " + it.name };
     }
     const tx = clamp(P.x, TRUCK.x - 1, TRUCK.x + 1), tz = clamp(P.z, TRUCK.z - 2.6, TRUCK.z + 2.6);
-    if (Math.hypot(P.x - tx, P.z - tz) < 2) return P.found === PARTS.length ? { truck: true, text: P.fix ? "Hold to start the truck" : "Hold to fix the truck" } : { text: `The truck still needs ${items.filter((i) => !i.taken).map((i) => i.name).join(", ").replace(/, ([^,]*)$/, " and $1")}`, info: true };
+    if (Math.hypot(P.x - tx, P.z - tz) < 2) return P.found === items.length ? { truck: true, text: P.fix ? "Hold to start the truck" : "Hold to fix the truck" } : { text: `The truck still needs ${items.filter((i) => !i.taken).map((i) => i.name).join(", ").replace(/, ([^,]*)$/, " and $1")}`, info: true };
     return null;
   }
   function use() {
@@ -811,7 +835,7 @@ const Game = {};
     P.found++;
     Sound.pickup();
     hud();
-    if (P.found === PARTS.length) {
+    if (P.found === items.length) {
       say("That is everything. Get back to the truck, by the south gate.", 5);
       script = [[P.time + 5.5, 'The loudspeaker: "The farm is now closed. The gentleman behind you will see you out."', "spk"]];
     } else {
@@ -939,7 +963,7 @@ const Game = {};
       if (!w.on) continue;
       const dx = w.x - P.x, dz = w.z - P.z, d = Math.hypot(dx, dz) || 0.01, seen = (dx * f.x + dz * f.z) / d > 0.25 && d < 30;
       w.t -= dt;
-      if (!seen && d < 34 && d > 3.4 && w.t < 0 && P.time > 15) {
+      if (!seen && d < 34 && d > 3.4 && w.t < 0 && P.time > FARM.stir) {
         w.t = 1.6 + Math.random() * 2.6;
         const st = Math.min(d - 3, 1.6 + Math.random() * 1.8), a = Math.atan2(-dx, -dz) + (Math.random() - 0.5) * 0.9, x = w.x + Math.sin(a) * st, z = w.z + Math.cos(a) * st;
         if (Nav.costAt(x, z) === 1 && Math.hypot(x - GX, z - 48) > 9 && !watchers.some((o) => o !== w && o.on && Math.hypot(o.x - x, o.z - z) < 2)) {
@@ -1377,13 +1401,13 @@ const Game = {};
     show("end");
     $("end-h").textContent = won ? "Home for Christmas" : ["You got sleighed", "Yule be sorry", "Tree-mendously dead"][Math.random() * 3 | 0];
     $("end-p").textContent = won ? "The farm goes dark in the mirror. There is a present on the passenger seat, and the tag has your name on it. The paper is still wet." : ["He nets you, ties you and stands you up in row nine. Forty dollars, or nearest offer.", "By morning there is one more tree on the lot. It hums when nobody is looking.", "The gift shop has a lovely new wreath. It is wearing your scarf.", "There is a new snowman at the end of the row. It is wearing your boots.", "The elves give your performance a six. Your scream carried nicely."][Math.random() * 5 | 0];
-    const best = store.get("record", 0);
     let rec = false;
-    if (won && (!best || P.time < best)) {
-      store.set("record", P.time);
+    if (won && (!best(level) || P.time < best(level))) {
+      if (level === "nice") store.set("best", { ...store.get("best", {}), nice: P.time });
+      else store.set("record", P.time);
       rec = true;
     }
-    const rows = [[won ? "Escaped in" : "Lasted", clock(P.time) + (rec ? ", your best yet" : "")], ["Truck parts", `${P.found} of ${PARTS.length}`], ["Times spotted", P.spotted], ["Ornaments thrown", P.thrown]];
+    const rows = [[won ? "Escaped in" : "Lasted", clock(P.time) + (rec ? ", your best yet" : "")], ["Truck parts", `${P.found} of ${items.length}`], ["Times spotted", P.spotted], ["Ornaments thrown", P.thrown]];
     $("end-s").innerHTML = rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("");
     $("again").textContent = won ? "Play again" : "Try again";
     $("again").focus();
@@ -2108,7 +2132,11 @@ const Game = {};
     if (state !== "end" || fade < 0.99) post.draw();
     if (state === "play") tune(raw);
   }
-  Object.defineProperties(Game, Object.getOwnPropertyDescriptors({ FARM, torch: toggleTorch, veil, get moonAt() {
+  Object.defineProperties(Game, Object.getOwnPropertyDescriptors({ get FARM() {
+    return FARM;
+  }, LEVEL, get level() {
+    return level;
+  }, torch: toggleTorch, veil, get moonAt() {
     return moonAt;
   }, trick, TRICKS, stray, ghost, stopTrick, air, toMenu, card, start, frame, keys, draw: () => post.draw(), use, toss, get state() {
     return state;

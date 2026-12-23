@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Cut your own</title>
-<meta name="claude:search" content="A campy first-person 3D horror comedy game set at night on a hilly, snowed-in Christmas tree farm. The player sneaks along winding trails between close-packed pines with a torch, finds four truck parts and drives out through the gate while a deranged Santa with an axe hunts by sight, sound and footprints. Lurid B-movie colour: neon signs, candy cane arches, pink and green floodlit mist, tattletale elves and nutcrackers. Survival horror, stealth, Slender-style chase game. Keyboard and mouse or touch.">
+<meta name="claude:search" content="A campy first-person 3D horror comedy game set at night on a hilly, snowed-in Christmas tree farm. The player sneaks along winding trails between close-packed pines with a torch, finds the missing truck parts and drives out through the gate while a deranged Santa with an axe hunts by sight, sound and footprints. Lurid B-movie colour: neon signs, candy cane arches, pink and green floodlit mist, tattletale elves and nutcrackers. Survival horror, stealth, Slender-style chase game. Keyboard and mouse or touch.">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700&family=Mountains+of+Christmas:wght@700&display=swap">
 <style>
@@ -111,7 +111,8 @@ input[type=checkbox]{width:22px;height:22px;accent-color:var(--berry);margin:0}
     <h1>Cut your own</h1>
     <p class="lede">Kringle's tree farm closed three winters ago, on account of the incidents. You only wanted a nice fir. Now the gate is chained, your truck is in pieces and somebody has left all the lights on. Find the parts. Then drive.</p>
     <div class="row">
-      <button id="begin" class="go" disabled>Get out alive<small>No mercy, no returns</small></button>
+      <button id="nice" disabled>Nice<small>With a head start</small></button>
+      <button id="naughty" class="go" disabled>Naughty<small>No mercy, no returns</small></button>
     </div>
     <dl class="keys">
       <dt>W A S D</dt><dd>Walk. Hold Shift to run, C to crouch</dd>
@@ -126,7 +127,7 @@ input[type=checkbox]{width:22px;height:22px;accent-color:var(--berry);margin:0}
 <section id="pause" class="screen" hidden>
   <div class="panel">
     <h2>Paused</h2>
-    <p class="lede">He leaves tracks in deep snow, and so do you. Packed lanes hold none. Crouch against a tree and he can walk right past. Crouch past the elves, too. They snitch. The cold drains your torch, so rest it when you can. He sees you from further off when it is lit.</p>
+    <p class="lede">He leaves tracks in deep snow, and so do you. Packed lanes hold none. Crouch against a tree and he can walk right past. Crouch past the elves, too. They snitch. He sees you from further off when your torch is lit.<span id="cold"> The cold drains it, too, so rest it when you can.</span></p>
     <div class="row"><button id="resume" class="go">Keep going</button><button id="quit">Give up</button></div>
     <label for="vol">Volume<input id="vol" type="range" min="0" max="1" step="0.05" value="0.8"></label>
     <label for="sens">Look speed<input id="sens" type="range" min="0.3" max="2.5" step="0.1" value="1"></label>
@@ -147,7 +148,7 @@ input[type=checkbox]{width:22px;height:22px;accent-color:var(--berry);margin:0}
 
 <script>
 // Written for any browser: if the game cannot start, say so instead of planting trees for ever.
-window.onerror = function () { var b = document.getElementById('begin'), s = document.getElementById('status'); window.tooOld = true; if (b && b.disabled && s) s.textContent = 'This browser is too old to run the farm. It needs iOS 12 or later, or any recent browser.'; };
+window.onerror = function () { var b = document.getElementById('nice'), s = document.getElementById('status'); window.tooOld = true; if (b && b.disabled && s) s.textContent = 'This browser is too old to run the farm. It needs iOS 12 or later, or any recent browser.'; };
 </script>
 <script src="three.min.js"></script>
 <script src="sound.js"></script>

@@ -1,6 +1,6 @@
 # Cut your own
 
-A campy first-person horror game. Your truck is in pieces on a haunted Christmas tree farm, and a man in red wants a word. Find the keys, the battery, the spark plugs and the gas can, then drive.
+A campy first-person horror game. Your truck is in pieces on a haunted Christmas tree farm, and a man in red wants a word. Find the missing parts, then drive. Two difficulties: Nice and Naughty.
 
 Runs in a browser with mouse and keyboard, or touch. Built for iOS 12 and later.
 
