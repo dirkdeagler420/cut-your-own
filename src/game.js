@@ -58,7 +58,7 @@ const Game = {};
     };
   }
   let dpr = Math.min(devicePixelRatio || 1, touch ? 1.25 : 1.5), weak = false, topDpr = Math.min(devicePixelRatio || 1, touch ? 1.75 : 1.5), lowDpr = 0.6;
-  function setShadows(on) { moon.castShadow = torch.castShadow = on; moonAt.x = 999; moon.shadow.needsUpdate = torch.shadow.needsUpdate = on; $('shade').checked = on; }
+  function setShadows(on) { moon.castShadow = torch.castShadow = on; moonAt.x = 999; torch.shadow.needsUpdate = on; $('shade').checked = on; }
   function resize() {
     const w = innerWidth || 1, h = innerHeight || 1; renderer.setPixelRatio(dpr); renderer.setSize(w, h, false);
     cam.aspect = w / h; cam.fov = w < h ? 80 : 65; cam.updateProjectionMatrix(); post.size(Math.round(w * dpr), Math.round(h * dpr)); W.snowU.px.value = h * dpr;
@@ -105,7 +105,7 @@ const Game = {};
     { const map = canvasTex(64, 64, g => { const q = g.createRadialGradient(32, 32, 0, 32, 32, 32); q.addColorStop(0, 'rgba(255,255,255,.55)'); q.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = q; g.fillRect(0, 0, 64, 64); });
       for (let i = 0; i < 5; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, color: 0xaebfd0, transparent: true, opacity: 0, depthWrite: false, fog: false })); scene.add(s); puffs.push({ s, t: 9, v: new THREE.Vector3() }); } }
     Game.info = () => renderer.info; post = makePost(); post.fin.uniforms.bright.value = opt.bright; resize(); addEventListener('resize', resize);
-    reset(); toMenu(); renderer.compile(scene, cam);
+    reset(); toMenu(); moonSetup(); warm();
     for (const b of ['nice', 'naughty']) $(b).disabled = false;
     status(); requestAnimationFrame(loop);
   }
@@ -486,6 +486,38 @@ const Game = {};
   }
 
   const moonOver = (x, z) => { const y = groundY(x, z); moon.target.position.set(x, y, z); moon.position.set(x - 38, y + 62, z - 50); };
+  // The moon's shadows cost as much as the rest of the picture, so each redraw is spread over several frames.
+  // The new map is built out of sight, one slice of the farm at a time, and swapped in once it is whole.
+  const veil = { bins: [], n: 6, s: -1, whole: false, front: null, back: null };
+  function moonSetup() {
+    const n = veil.n = touch ? 9 : 7, sh = moon.shadow, trees = new Set(W.forest.kinds.map(k => k.im[3])), moonTrees = W.forest.kinds.map(k => k.moon), his = [], rest = []; S.root.traverse(o => { if (o.isMesh && o.castShadow) his.push(o); });
+    scene.traverse(o => { if (o.isMesh && o.castShadow && !trees.has(o) && !moonTrees.includes(o) && !his.includes(o)) { const g = o.geometry; rest.push([(g.index ? g.index.count : g.attributes.position.count) / 3 * (o.isInstancedMesh ? o.count : 1) + 3000, o]); } });
+    rest.sort((a, b) => b[0] - a[0]); const bins = veil.bins = Array.from({ length: n }, () => []), sum = bins.map(() => 0); bins[n - 1] = his; // all of him goes in one slice, so he is never caught between two poses
+    for (const [c, o] of rest) { let j = 0; for (let i = 1; i < n - 1; i++) if (sum[i] < sum[j]) j = i; bins[j].push(o); sum[j] += c; }
+    veil.front = { map: null, m: new THREE.Matrix4() }; veil.back = { map: null, m: new THREE.Matrix4() };
+    const sm = renderer.shadowMap, draw = sm.render, cast = v => { for (const b of bins) for (const o of b) o.castShadow = v; };
+    sm.render = (ls, sc, cm) => {
+      if (veil.s >= 0 && ls.includes(moon)) {
+        const { back } = veil, clear = renderer.clear; cast(veil.whole); if (!veil.whole) for (const o of bins[veil.s]) o.castShadow = true; trees.forEach(o => { o.castShadow = false; }); for (const o of moonTrees) o.castShadow = true;
+        sh.map = back.map; sh.matrix = back.m; sh.needsUpdate = true; if (veil.s) renderer.clear = () => {}; draw.call(sm, [moon], sc, cm); renderer.clear = clear; back.map = sh.map;
+        cast(true); trees.forEach(o => { o.castShadow = true; });
+        if (veil.whole || ++veil.s >= n) { veil.back = veil.front; veil.front = back; veil.s = -1; veil.whole = false; } if (veil.front.map) { sh.map = veil.front.map; sh.matrix = veil.front.m; }
+      }
+      for (const o of moonTrees) o.castShadow = false; draw.call(sm, ls.filter(l => l !== moon), sc, cm);
+    };
+  }
+  function moonStep(cx, cz) {
+    if (!moon.castShadow) { veil.s = -1; moonOver(cx, cz); return; }
+    const d = Math.hypot(moonAt.x - cx, moonAt.z - cz), begin = whole => { moonAt = { x: cx, z: cz, t: touch ? 14 : 9 }; veil.s = 0; veil.whole = whole; moonOver(cx, cz); };
+    if (d > 9) begin(true); else if (veil.s < 0) { moonAt.t--; if (d > 1.2 || (moonAt.t < 0 && Math.hypot(S.root.position.x - cx, S.root.position.z - cz) < 26)) begin(false); }
+    if (veil.s >= 0) W.forest.moonFill(moonAt.x, moonAt.z, veil.s, veil.whole ? 1 : veil.n);
+  }
+  // Draw everything on the farm once behind the title screen, him included. Otherwise each thing is sent to the graphics chip the first time it comes into view, and the game catches.
+  function warm() {
+    const was = []; frame(0.001); const f = fwd(); S.root.position.set(cam.position.x + f.x * 6, cam.position.y, cam.position.z + f.z * 6);
+    scene.traverse(o => { if (o.isLight) return; was.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; }); const counts = []; for (const k of W.forest.kinds) for (const im of k.im) { counts.push([im, im.count]); im.count = Math.max(1, im.count); }
+    torch.shadow.needsUpdate = torch.castShadow; post.draw(); for (const [o, v, c] of was) { o.visible = v; o.frustumCulled = c; } for (const [im, c] of counts) im.count = c; S.animate(0.001); moonAt.x = 999;
+  }
   const home = () => state === 'menu' || state === 'load';
   function lights(dt, t) {
     const cx = cam.position.x, cz = cam.position.z, l = W.lights.map(o => [Math.hypot(o.x - cx, o.z - cz), o]).sort((a, b) => a[0] - b[0]);
@@ -499,10 +531,10 @@ const Game = {};
     { const sx = who.position.x, sz = who.position.z, a = who.rotation.y + 2.5; santaRim.position.set(sx + Math.sin(a) * 0.9, sy + 2.1, sz + Math.cos(a) * 0.9); santaRim.intensity = state === 'caught' ? 3 : home() ? 0 : 5; }
     for (const q of W.cull) { const dx = q.x === null ? 0 : q.x - cx, dz = q.z === null ? 0 : q.z - cz; q.o.visible = dx * dx + dz * dz < q.r * q.r; }
     W.neon.forEach((m, i) => { const f = Math.sin(t * 2.1 + i * 2) + Math.sin(t * 13.7 + i) > 1.72 ? 0.2 : 1; m.material.color.copy(m.userData.c).multiplyScalar(f * trick.power); }); { const no = t % 5.5 > 3.6; W.no[0].visible = !no; W.no[1].visible = no; }
-    if (moon.castShadow) { const near2 = Math.hypot(S.root.position.x - cx, S.root.position.z - cz) < 26; moonAt.t -= 1; if (Math.hypot(moonAt.x - cx, moonAt.z - cz) > 1.6 || (near2 && moonAt.t < 0)) { moonAt = { x: cx, z: cz, t: touch ? 15 : 10 }; moonOver(cx, cz); moon.shadow.needsUpdate = true; } } else { moonOver(cx, cz); }
+    moonStep(cx, cz);
     // The torch swings with every step. On phones its shadows are redrawn on every other frame
     if (touch && torch.castShadow && torch.intensity > 0 && (tick++ & 1)) torch.shadow.needsUpdate = true;
-    W.forest.update(cam, moon.castShadow && moon.shadow.needsUpdate);
+    W.forest.update(cam);
     for (const p of puffs) { p.t += dt; const k = p.t / 1.5; p.s.visible = k < 1; if (k < 1) { p.s.position.addScaledVector(p.v, dt); p.s.position.x += air.x * air.g * 0.4 * dt; p.s.position.z += air.z * air.g * 0.4 * dt; p.v.multiplyScalar(1 - dt * 1.6); p.s.scale.setScalar(0.12 + k * 0.5); p.s.material.opacity = 0.2 * Math.sin(Math.PI * Math.sqrt(k)); } }
     if (state === 'escape' && scene_t < 4.4) { santaLight.position.set(TRUCK.x - 0.3, W.truckY + 1.5, W.truck.position.z + 0.5); santaLight.intensity = 0.35; }
     W.wind.value = t; W.snowU.t.value = t; W.snowU.cam.value.copy(cam.position); { const n = W.snowU; for (let i = 0; i < 4 && i < pool.length; i++) { const p = pool[i], k = Math.min(0.5, p.intensity * 0.018); n.lp.value[i].set(p.position.x, p.position.y, p.position.z, Math.max(1, p.distance * 0.75)); n.lc.value[i].set(p.color.r * k, p.color.g * k, p.color.b * k, 1); } } W.snowU.torch.value = torch.intensity > 1 ? (state === 'escape' ? 0.7 : flick) : 0; W.sky.position.copy(cam.position);
@@ -545,13 +577,14 @@ const Game = {};
   function tune(raw) {
     if (raw > 0.25) return; if (pace.n < 0) { pace.n++; return; } pace.sum += raw; if (++pace.n < 60) return; const avg = pace.sum / pace.n; pace.n = pace.sum = 0;
     const set = v => { dpr = v; resize(); post.draw(); pace.n = -10; }; // resizing blanks the canvas, so draw again at once
+    const busy = state === 'play' && threat > 0.2; // no experiments while he is after you: each change of size costs a frame or two
     if (avg > pace.limit) {
       if (pace.up) { topDpr = Math.max(lowDpr, dpr / 1.15); pace.up = false; pace.good = 0; set(topDpr); return; } // that last step up was too much
       // If going softer does not help, the phone itself is holding the frame rate down (Low Power Mode does), so put the picture back
       if (pace.before && avg > pace.before * 0.94) { if (++pace.wasted > 1 && avg < 0.036) { pace.limit = avg * 1.2; pace.before = 0; pace.wasted = 0; set(pace.start); return; } } else pace.wasted = 0;
       if (!pace.before) { pace.start = dpr; pace.before = avg; } pace.good = 0; // before = how slow it was at the start
-      if (touch && moon.castShadow && !pace.keep && avg > 0.03 && dpr <= Math.max(0.7, lowDpr)) { setShadows(false); pace.before = 0; pace.n = -30; } else if (dpr > lowDpr) set(Math.max(lowDpr, dpr * 0.84));
-    } else { pace.before = 0; pace.wasted = 0; pace.up = false; if (++pace.good >= pace.wait && dpr < topDpr - 0.01) { pace.good = 0; pace.wait = 4; pace.up = true; set(Math.min(topDpr, dpr * 1.15)); } }
+      if (touch && moon.castShadow && !pace.keep && !busy && avg > 0.03 && dpr <= Math.max(0.7, lowDpr)) { setShadows(false); pace.before = 0; pace.n = -30; } else if (dpr > lowDpr) { const v = Math.max(lowDpr, dpr * 0.84); if (busy) topDpr = v; set(v); } // and stay there, or every chase would begin with the same drop
+    } else { pace.before = 0; pace.wasted = 0; pace.up = false; if (!busy && ++pace.good >= pace.wait && dpr < topDpr - 0.01) { pace.good = 0; pace.wait = 4; pace.up = true; set(Math.min(topDpr, dpr * 1.15)); } }
   }
   /* ---------- weather ---------- */
   // Mostly a light breeze. Every so often a gust comes through: trees lean, loose snow lifts off the ground and the air fills with it.
@@ -575,6 +608,6 @@ const Game = {};
     frame(dt); if (state !== 'end' || fade < 0.99) post.draw();
     if (state === 'play') tune(raw);
   }
-  Object.defineProperties(Game, Object.getOwnPropertyDescriptors({ trick, TRICKS, stray, ghost, stopTrick, air, toMenu, card, start, frame, keys, draw: () => post.draw(), use, toss, get state() { return state; }, get items() { return items; }, get threat() { return threat; }, watchers, tune, get dpr() { return dpr; }, setShadows, hold(v) { useHeld = v; }, look, toggleMap, duck }));
+  Object.defineProperties(Game, Object.getOwnPropertyDescriptors({ veil, get moonAt() { return moonAt; }, trick, TRICKS, stray, ghost, stopTrick, air, toMenu, card, start, frame, keys, draw: () => post.draw(), use, toss, get state() { return state; }, get items() { return items; }, get threat() { return threat; }, watchers, tune, get dpr() { return dpr; }, setShadows, hold(v) { useHeld = v; }, look, toggleMap, duck }));
   boot().catch(e => { console.error(e); if (!window.tooOld) $('status').textContent = 'The farm could not be built on this device. Close some other tabs and reload.'; });
 })();

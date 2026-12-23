@@ -673,10 +673,34 @@ class Forest {
         gh.onBeforeRender = () => {
           gh.count = 0;
         };
+        const mo = k.moon = this.low ? mk(k.far.geo, k.ghost, true) : mk(k.geo[1], this.ghost, true);
+        mo.customDepthMaterial = gh.customDepthMaterial;
+        mo.total = 0;
+        mo.onBeforeShadow = () => {
+          mo.count = mo.total;
+        };
+        mo.onBeforeRender = () => {
+          mo.count = 0;
+        };
       }
     }
   }
-  update(cam, all) {
+  // Loads slice s of n: every nth tree around a point
+  moonFill(cx, cz, s, n) {
+    for (const k of this.kinds) k.moon.total = 0;
+    for (let i = s; i < this.list.length; i += n) {
+      const dx = this.px[i] - cx, dz = this.pz[i] - cz;
+      if (dx * dx + dz * dz > 625) continue;
+      const t = this.list[i], im = this.kinds[t.kind].moon, a = im.instanceMatrix.array, o = im.total++ * 16;
+      for (let j = 0; j < 16; j++) a[o + j] = this.mats[i * 16 + j];
+      if (this.low) {
+        a[o] = a[o + 10] = t.w;
+        a[o + 1] = a[o + 2] = a[o + 8] = a[o + 9] = 0;
+      }
+    }
+    for (const k of this.kinds) k.moon.instanceMatrix.needsUpdate = true;
+  }
+  update(cam) {
     var _a;
     const cx = cam.position.x, cz = cam.position.z, d = cam.getWorldDirection((_a = this.v) != null ? _a : this.v = new THREE.Vector3()), l = Math.hypot(d.x, d.z) || 1, fx = d.x / l, fz = d.z / l, N2 = this.near ** 2, M2 = this.mid ** 2, F2 = this.far ** 2, kinds = this.kinds;
     for (const k of kinds) for (const im of k.im) im.count = 0;
@@ -696,7 +720,7 @@ class Forest {
       const dx = this.px[i] - cx, dz = this.pz[i] - cz, r2 = dx * dx + dz * dz;
       if (r2 > F2) continue;
       const t = this.list[i], k = kinds[t.kind], r = Math.sqrt(r2), front = dx * fx + dz * fz > r * 0.42 - 2.6;
-      if (k.im[3] && r2 < 625 && (all || front || r2 < 100)) {
+      if (k.im[3] && r2 < 625 && (front || r2 < 100)) {
         const o = put(k.im[3], i);
         if (this.low) {
           const a = k.im[3].instanceMatrix.array;

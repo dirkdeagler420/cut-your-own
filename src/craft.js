@@ -287,14 +287,22 @@ class Forest {
     for (const [ki, k] of this.kinds.entries()) { const cnt = this.list.filter(t => t.kind === ki).length + 1, mk = (g, mt, cast) => { const im = new THREE.InstancedMesh(g, mt, cnt); im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); if (!cast) im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cnt * 3).fill(1), 3); im.frustumCulled = false; im.count = 0; im.receiveShadow = !cast; im.castShadow = cast; this.scene.add(im); return im; };
       k.im = [mk(k.geo[0], this.mat, false), mk(k.geo[1], this.mat, false), mk(k.far.geo, k.far.mat, false)]; { const gh = this.low ? mk(k.far.geo, k.ghost, true) : mk(k.geo[1], this.ghost, true); gh.customDepthMaterial = k.depth || this.depth; k.im.push(gh);
         // It exists only for the shadow pass, so it draws nothing in the ordinary view
-        gh.total = 0; gh.onBeforeShadow = () => { gh.count = gh.total; }; gh.onBeforeRender = () => { gh.count = 0; }; } }
+        gh.total = 0; gh.onBeforeShadow = () => { gh.count = gh.total; }; gh.onBeforeRender = () => { gh.count = 0; };
+        // The moon has its own set, because its shadows are drawn a slice at a time
+        const mo = k.moon = this.low ? mk(k.far.geo, k.ghost, true) : mk(k.geo[1], this.ghost, true); mo.customDepthMaterial = gh.customDepthMaterial; mo.total = 0; mo.onBeforeShadow = () => { mo.count = mo.total; }; mo.onBeforeRender = () => { mo.count = 0; }; } }
   }
-  update(cam, all) {
+  // Loads slice s of n: every nth tree around a point
+  moonFill(cx, cz, s, n) {
+    for (const k of this.kinds) k.moon.total = 0;
+    for (let i = s; i < this.list.length; i += n) { const dx = this.px[i] - cx, dz = this.pz[i] - cz; if (dx * dx + dz * dz > 625) continue; const t = this.list[i], im = this.kinds[t.kind].moon, a = im.instanceMatrix.array, o = im.total++ * 16; for (let j = 0; j < 16; j++) a[o + j] = this.mats[i * 16 + j]; if (this.low) { a[o] = a[o + 10] = t.w; a[o + 1] = a[o + 2] = a[o + 8] = a[o + 9] = 0; } }
+    for (const k of this.kinds) k.moon.instanceMatrix.needsUpdate = true;
+  }
+  update(cam) {
     const cx = cam.position.x, cz = cam.position.z, d = cam.getWorldDirection(this.v ??= new THREE.Vector3()), l = Math.hypot(d.x, d.z) || 1, fx = d.x / l, fz = d.z / l, N2 = this.near ** 2, M2 = this.mid ** 2, F2 = this.far ** 2, kinds = this.kinds; for (const k of kinds) for (const im of k.im) im.count = 0;
     const put = (im, i, c) => { const o = im.count * 16, a = im.instanceMatrix.array, s = i * 16; for (let j = 0; j < 16; j++) a[o + j] = this.mats[s + j]; if (c) { const b = im.instanceColor.array, w = im.count * 3; b[w] = c[0]; b[w + 1] = c[1]; b[w + 2] = c[2]; } im.count++; return o; };
     for (let i = 0; i < this.list.length; i++) {
       const dx = this.px[i] - cx, dz = this.pz[i] - cz, r2 = dx * dx + dz * dz; if (r2 > F2) continue; const t = this.list[i], k = kinds[t.kind], r = Math.sqrt(r2), front = dx * fx + dz * fz > r * 0.42 - 2.6;
-      if (k.im[3] && r2 < 625 && (all || front || r2 < 100)) { const o = put(k.im[3], i); if (this.low) { const a = k.im[3].instanceMatrix.array; a[o] = a[o + 10] = t.w; a[o + 1] = a[o + 2] = a[o + 8] = a[o + 9] = 0; } }
+      if (k.im[3] && r2 < 625 && (front || r2 < 100)) { const o = put(k.im[3], i); if (this.low) { const a = k.im[3].instanceMatrix.array; a[o] = a[o + 10] = t.w; a[o + 1] = a[o + 2] = a[o + 8] = a[o + 9] = 0; } }
       if (!front) continue;
       if (r2 < N2) put(k.im[0], i, t.c); else if (r2 < M2) put(k.im[1], i, t.c); else { const im = k.im[2], o = put(im, i, t.c), a = im.instanceMatrix.array, c = -dz / r, s = -dx / r; a[o] = c * t.w; a[o + 1] = 0; a[o + 2] = -s * t.w; a[o + 4] = 0; a[o + 5] = t.h; a[o + 6] = 0; a[o + 8] = s * t.w; a[o + 9] = 0; a[o + 10] = c * t.w; }
     }

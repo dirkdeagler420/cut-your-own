@@ -90,7 +90,7 @@ const Game = {};
   function setShadows(on2) {
     moon.castShadow = torch.castShadow = on2;
     moonAt.x = 999;
-    moon.shadow.needsUpdate = torch.shadow.needsUpdate = on2;
+    torch.shadow.needsUpdate = on2;
     $("shade").checked = on2;
   }
   function resize() {
@@ -259,7 +259,8 @@ const Game = {};
     addEventListener("resize", resize);
     reset();
     toMenu();
-    renderer.compile(scene, cam);
+    moonSetup();
+    warm();
     for (const b of ["nice", "naughty"]) $(b).disabled = false;
     status();
     requestAnimationFrame(loop);
@@ -1571,6 +1572,113 @@ const Game = {};
     moon.target.position.set(x, y, z);
     moon.position.set(x - 38, y + 62, z - 50);
   };
+  const veil = { bins: [], n: 6, s: -1, whole: false, front: null, back: null };
+  function moonSetup() {
+    const n = veil.n = touch ? 9 : 7, sh = moon.shadow, trees = new Set(W.forest.kinds.map((k) => k.im[3])), moonTrees = W.forest.kinds.map((k) => k.moon), his = [], rest = [];
+    S.root.traverse((o) => {
+      if (o.isMesh && o.castShadow) his.push(o);
+    });
+    scene.traverse((o) => {
+      if (o.isMesh && o.castShadow && !trees.has(o) && !moonTrees.includes(o) && !his.includes(o)) {
+        const g = o.geometry;
+        rest.push([(g.index ? g.index.count : g.attributes.position.count) / 3 * (o.isInstancedMesh ? o.count : 1) + 3e3, o]);
+      }
+    });
+    rest.sort((a, b) => b[0] - a[0]);
+    const bins = veil.bins = Array.from({ length: n }, () => []), sum = bins.map(() => 0);
+    bins[n - 1] = his;
+    for (const [c, o] of rest) {
+      let j = 0;
+      for (let i = 1; i < n - 1; i++) if (sum[i] < sum[j]) j = i;
+      bins[j].push(o);
+      sum[j] += c;
+    }
+    veil.front = { map: null, m: new THREE.Matrix4() };
+    veil.back = { map: null, m: new THREE.Matrix4() };
+    const sm = renderer.shadowMap, draw = sm.render, cast = (v) => {
+      for (const b of bins) for (const o of b) o.castShadow = v;
+    };
+    sm.render = (ls, sc, cm) => {
+      if (veil.s >= 0 && ls.includes(moon)) {
+        const { back } = veil, clear = renderer.clear;
+        cast(veil.whole);
+        if (!veil.whole) for (const o of bins[veil.s]) o.castShadow = true;
+        trees.forEach((o) => {
+          o.castShadow = false;
+        });
+        for (const o of moonTrees) o.castShadow = true;
+        sh.map = back.map;
+        sh.matrix = back.m;
+        sh.needsUpdate = true;
+        if (veil.s) renderer.clear = () => {
+        };
+        draw.call(sm, [moon], sc, cm);
+        renderer.clear = clear;
+        back.map = sh.map;
+        cast(true);
+        trees.forEach((o) => {
+          o.castShadow = true;
+        });
+        if (veil.whole || ++veil.s >= n) {
+          veil.back = veil.front;
+          veil.front = back;
+          veil.s = -1;
+          veil.whole = false;
+        }
+        if (veil.front.map) {
+          sh.map = veil.front.map;
+          sh.matrix = veil.front.m;
+        }
+      }
+      for (const o of moonTrees) o.castShadow = false;
+      draw.call(sm, ls.filter((l) => l !== moon), sc, cm);
+    };
+  }
+  function moonStep(cx, cz) {
+    if (!moon.castShadow) {
+      veil.s = -1;
+      moonOver(cx, cz);
+      return;
+    }
+    const d = Math.hypot(moonAt.x - cx, moonAt.z - cz), begin = (whole) => {
+      moonAt = { x: cx, z: cz, t: touch ? 14 : 9 };
+      veil.s = 0;
+      veil.whole = whole;
+      moonOver(cx, cz);
+    };
+    if (d > 9) begin(true);
+    else if (veil.s < 0) {
+      moonAt.t--;
+      if (d > 1.2 || moonAt.t < 0 && Math.hypot(S.root.position.x - cx, S.root.position.z - cz) < 26) begin(false);
+    }
+    if (veil.s >= 0) W.forest.moonFill(moonAt.x, moonAt.z, veil.s, veil.whole ? 1 : veil.n);
+  }
+  function warm() {
+    const was = [];
+    frame(1e-3);
+    const f = fwd();
+    S.root.position.set(cam.position.x + f.x * 6, cam.position.y, cam.position.z + f.z * 6);
+    scene.traverse((o) => {
+      if (o.isLight) return;
+      was.push([o, o.visible, o.frustumCulled]);
+      o.visible = true;
+      o.frustumCulled = false;
+    });
+    const counts = [];
+    for (const k of W.forest.kinds) for (const im of k.im) {
+      counts.push([im, im.count]);
+      im.count = Math.max(1, im.count);
+    }
+    torch.shadow.needsUpdate = torch.castShadow;
+    post.draw();
+    for (const [o, v, c] of was) {
+      o.visible = v;
+      o.frustumCulled = c;
+    }
+    for (const [im, c] of counts) im.count = c;
+    S.animate(1e-3);
+    moonAt.x = 999;
+  }
   const home = () => state === "menu" || state === "load";
   function lights(dt, t) {
     const cx = cam.position.x, cz = cam.position.z, l = W.lights.map((o) => [Math.hypot(o.x - cx, o.z - cz), o]).sort((a, b) => a[0] - b[0]);
@@ -1613,19 +1721,9 @@ const Game = {};
       W.no[0].visible = !no;
       W.no[1].visible = no;
     }
-    if (moon.castShadow) {
-      const near2 = Math.hypot(S.root.position.x - cx, S.root.position.z - cz) < 26;
-      moonAt.t -= 1;
-      if (Math.hypot(moonAt.x - cx, moonAt.z - cz) > 1.6 || near2 && moonAt.t < 0) {
-        moonAt = { x: cx, z: cz, t: touch ? 15 : 10 };
-        moonOver(cx, cz);
-        moon.shadow.needsUpdate = true;
-      }
-    } else {
-      moonOver(cx, cz);
-    }
+    moonStep(cx, cz);
     if (touch && torch.castShadow && torch.intensity > 0 && tick++ & 1) torch.shadow.needsUpdate = true;
-    W.forest.update(cam, moon.castShadow && moon.shadow.needsUpdate);
+    W.forest.update(cam);
     for (const p of puffs) {
       p.t += dt;
       const k = p.t / 1.5;
@@ -1847,6 +1945,7 @@ const Game = {};
       post.draw();
       pace.n = -10;
     };
+    const busy = state === "play" && threat > 0.2;
     if (avg > pace.limit) {
       if (pace.up) {
         topDpr = Math.max(lowDpr, dpr / 1.15);
@@ -1869,16 +1968,20 @@ const Game = {};
         pace.before = avg;
       }
       pace.good = 0;
-      if (touch && moon.castShadow && !pace.keep && avg > 0.03 && dpr <= Math.max(0.7, lowDpr)) {
+      if (touch && moon.castShadow && !pace.keep && !busy && avg > 0.03 && dpr <= Math.max(0.7, lowDpr)) {
         setShadows(false);
         pace.before = 0;
         pace.n = -30;
-      } else if (dpr > lowDpr) set(Math.max(lowDpr, dpr * 0.84));
+      } else if (dpr > lowDpr) {
+        const v = Math.max(lowDpr, dpr * 0.84);
+        if (busy) topDpr = v;
+        set(v);
+      }
     } else {
       pace.before = 0;
       pace.wasted = 0;
       pace.up = false;
-      if (++pace.good >= pace.wait && dpr < topDpr - 0.01) {
+      if (!busy && ++pace.good >= pace.wait && dpr < topDpr - 0.01) {
         pace.good = 0;
         pace.wait = 4;
         pace.up = true;
@@ -1948,7 +2051,9 @@ const Game = {};
     if (state !== "end" || fade < 0.99) post.draw();
     if (state === "play") tune(raw);
   }
-  Object.defineProperties(Game, Object.getOwnPropertyDescriptors({ trick, TRICKS, stray, ghost, stopTrick, air, toMenu, card, start, frame, keys, draw: () => post.draw(), use, toss, get state() {
+  Object.defineProperties(Game, Object.getOwnPropertyDescriptors({ veil, get moonAt() {
+    return moonAt;
+  }, trick, TRICKS, stray, ghost, stopTrick, air, toMenu, card, start, frame, keys, draw: () => post.draw(), use, toss, get state() {
     return state;
   }, get items() {
     return items;
