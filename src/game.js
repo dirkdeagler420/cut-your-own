@@ -535,7 +535,7 @@ const Game = {};
     // When he hunts, every light on the farm goes red.
     for (const q of W.tints) q.m.color.copy(q.c).lerp(RED, hunt * 0.92).multiplyScalar(q.k * trick.power); scene.fog.color.setRGB(lerp(0.0116, 0.075, hunt), lerp(0.0159, 0.006, hunt), lerp(0.0212, 0.012, hunt));
     W.beaconMat.color.setRGB(1.5, lerp(1.4, 0.1, hunt), lerp(1.4, 0.08, hunt)); W.bulbMat.color.setRGB(2.1, lerp(1.9, 0.12, hunt), lerp(1.9, 0.1, hunt)); W.star.material.color.setRGB(2.2, lerp(1.5, 0.1, hunt), lerp(0.75, 0.08, hunt)); if (trick.power < 1) { for (const m of [W.beaconMat, W.bulbMat, W.star.material]) m.color.multiplyScalar(0.03 + trick.power * 0.97); }
-    W.star.rotation.y = t * 0.25; const who = ghost.on ? ghost.g : S.root, sy = groundY(who.position.x, who.position.z); santaLight.position.set(who.position.x + Math.sin(who.rotation.y) * 0.7, sy + 1.5, who.position.z + Math.cos(who.rotation.y) * 0.7); santaLight.intensity = state === 'caught' ? 0.5 : home() ? 0 : 2.2 + S.pose * 3;
+    W.star.rotation.y = t * 0.25; { const s = W.star, h = s.userData.h ??= { x: s.position.x, y: s.position.y, z: s.position.z }, o = W.big.position, b = bendAt(o.x, o.z, h.y - o.y, t); s.position.set(h.x + b[0], h.y + b[1], h.z + b[2]); } const who = ghost.on ? ghost.g : S.root, sy = groundY(who.position.x, who.position.z); santaLight.position.set(who.position.x + Math.sin(who.rotation.y) * 0.7, sy + 1.5, who.position.z + Math.cos(who.rotation.y) * 0.7); santaLight.intensity = state === 'caught' ? 0.5 : home() ? 0 : 2.2 + S.pose * 3;
     // A sickly green light always follows behind him, so his outline shows against the dark
     { const sx = who.position.x, sz = who.position.z, a = who.rotation.y + 2.5; santaRim.position.set(sx + Math.sin(a) * 0.9, sy + 2.1, sz + Math.cos(a) * 0.9); santaRim.intensity = state === 'caught' ? 3 : home() ? 0 : 5; }
     for (const q of W.cull) { const dx = q.x === null ? 0 : q.x - cx, dz = q.z === null ? 0 : q.z - cz; q.o.visible = dx * dx + dz * dz < q.r * q.r; }
@@ -601,8 +601,21 @@ const Game = {};
   function weather(dt) {
     if (air.len) { air.t += dt; if (air.t > air.len) { air.len = 0; air.wait = 9 + Math.random() * 15; } } else if ((air.wait -= dt) < 0) { air.t = 0; air.len = 4.5 + Math.random() * 4; air.max = (0.6 + Math.random() * 0.4) * (calm ? 0.45 : 1); air.dir += (Math.random() - 0.5) * 2.4; if (state === 'play' && air.max > 0.7 && capT <= 0) caption('The wind gusts', P.x - Math.cos(air.dir) * 9, P.z - Math.sin(air.dir) * 9); }
     const env = air.len ? smooth(0, 1.1, air.t) * (1 - smooth(air.len - 2.4, air.len, air.t)) : 0, g = air.g = air.max * env * (0.8 + 0.2 * Math.sin(total * 3.1) * Math.sin(total * 1.7)), c = Math.cos(air.dir), q = Math.sin(air.dir), v = 0.5 + g * 7.5;
-    air.x = c * v; air.z = q * v; const b = W.snowU.blow.value; b.x = (b.x + air.x * dt) % 24; b.z = (b.z + air.z * dt) % 24; W.snowU.gust.value = g; W.wind.gust.value.set(c, q, g); W.spindrift(dt, air.x, air.z, g, cam.position.x, cam.position.z);
+    air.x = c * v; air.z = q * v; const b = W.snowU.blow.value; b.x = (b.x + air.x * dt) % 24; b.z = (b.z + air.z * dt) % 24; W.snowU.gust.value = g; W.wind.gust.value.set(c, q, g); swing(dt, g); W.spindrift(dt, air.x, air.z, g, cam.position.x, cam.position.z);
     if (state === 'play') scene.fog.density = 0.049 * (1 + g * 0.35); if (Math.abs(g - air.said) > 0.03 || (g === 0 && air.said)) { air.said = g; Sound.gust(g, -Math.cos(air.dir) * Math.cos(P.yaw) + Math.sin(air.dir) * Math.sin(P.yaw)); }
+  }
+  // The same sum as windBend in craft.js, for things moved from here
+  function bendAt(x, z, h, t) {
+    const f = v => v - Math.floor(v), w = W.wind.gust.value, b = W.wind.bend.value, r = f(Math.sin(x * 1.79 + z * 4.23) * 437.5), q = f(r * 7.31), ph = x * 0.7 + z * 0.9, along = x * w.x + z * w.y, k = clamp(0.5 + along * 0.011, 0, 1), big = Math.hypot(x - BIG.x, z - BIG.z) < 0.5 ? 1 : 0;
+    const s = lerp(lerp(b.x, b.y, k), lerp(b.z, b.w, k), r) * (0.75 + 0.5 * q) + w.z * 0.2 * Math.sin(t * (2.6 + r * 1.3) - along * 0.35), d = h * h * 0.05 / (1 + 0.02 * h * h) * (1 - 0.62 * big), a = d * 0.075 * (0.6 + 0.4 * Math.sin(t * 0.42 - x * 0.09 - z * 0.05)), X = w.x * s * d + Math.sin(t * 1.15 + ph) * a, Z = w.y * s * d + Math.cos(t * 0.9 + ph) * a;
+    return [X, -(X * X + Z * Z) * 0.6 / Math.max(h, 0.6), Z];
+  }
+  // Two trunks on springs, one stiffer than the other. They lean with the gust, overshoot, and rock to a stop after it.
+  const trunk = { a: 0, va: 0, b: 0, vb: 0, past: [], t: 0 };
+  function swing(dt, g) {
+    for (let left = Math.min(dt, 0.2); left > 1e-6; left -= 0.017) { const h = Math.min(left, 0.017); trunk.va += ((g - trunk.a) * 12.5 - trunk.va * 0.95) * h; trunk.a += trunk.va * h; trunk.vb += ((g - trunk.b) * 6.2 - trunk.vb * 0.7) * h; trunk.b += trunk.vb * h; }
+    trunk.t += dt; trunk.past.push([trunk.t, trunk.a, trunk.b]); while (trunk.past.length > 2 && trunk.past[1][0] < trunk.t - 0.55) trunk.past.shift();
+    const o = trunk.past[0]; W.wind.bend.value.set(trunk.a, o[1], trunk.b, o[2]);
   }
   function frame(dt) {
     if (state !== 'pause') weather(dt);

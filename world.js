@@ -49,7 +49,7 @@ const GEL = `vec3 gel(vec2 p){float a=smoothstep(-.55,.55,sin(p.x*.071+1.1)*cos(
 }
 function buildWorld(scene, renderer, low, weak) {
   const PACK = GLO.ldr ? "gl_FragColor.rgb=sqrt(gl_FragColor.rgb*.25);" : "";
-  const W = { wind: { value: 0, gust: { value: new THREE.Vector3() } }, bulbs: [], lights: [], spots: {}, snowmen: [], flames: [], cull: [], tints: [], elves: [], nuts: [], neon: [], avoid: [] };
+  const W = { wind: { value: 0, gust: { value: new THREE.Vector3() }, bend: { value: new THREE.Vector4() } }, bulbs: [], lights: [], spots: {}, snowmen: [], flames: [], cull: [], tints: [], elves: [], nuts: [], neon: [], avoid: [] };
   const M = buildMaterials(), std = M.std;
   W.M = M;
   M.ice = std({ color: 10337484, roughness: 0.12, metalness: 0.1, transparent: true, opacity: 0.72 });
@@ -131,9 +131,9 @@ function buildWorld(scene, renderer, low, weak) {
   sky.renderOrder = 1;
   scene.add(sky);
   W.sky = sky;
-  const atlas = boughAtlas(), treeMat = needleMaterial(W.wind, atlas, !low);
+  const atlas = boughAtlas(), treeMat = needleMaterial(W.wind, atlas, !low), stillMat = needleMaterial(W.wind, atlas, !low, true);
   W.treeMat = treeMat;
-  const forest = W.forest = new Forest(scene, renderer, treeMat, atlas, low, weak);
+  const forest = W.forest = new Forest(scene, renderer, treeMat, atlas, low, weak, W.wind);
   W.treeGeo = forest.kinds[0].geo[0];
   const bundleGeo = conifer({ H: 2.5, r: 0.44, shape: (t) => Math.pow(1 - t, 0.45) * 0.95, gap: 0.17, n: 7, rise: 1.7, droop: 0.7, tip: 0, pine: 0, snow: 0.25, base: 0.35 });
   const wreathGeo = (() => {
@@ -253,6 +253,15 @@ function buildWorld(scene, renderer, low, weak) {
   const bulbMat = new THREE.MeshBasicMaterial({ color: 16777215 });
   W.bulbMat = bulbMat;
   W.beaconMat = new THREE.MeshBasicMaterial({ color: 16777215, fog: false });
+  W.beaconMat.onBeforeCompile = (s) => {
+    s.uniforms.uT = W.wind;
+    s.uniforms.uW = W.wind.gust;
+    s.uniforms.uB = W.wind.bend;
+    const y = (groundY(BIG.x, BIG.z) - 0.1).toFixed(3);
+    s.vertexShader = WIND() + s.vertexShader.replace("#include <project_vertex>", `transformed+=windLocal(windBend(vec3(${BIG.x.toFixed(2)},${y},${BIG.z.toFixed(2)}),instanceMatrix[3].y-${y.startsWith("-") ? `(${y})` : y}),instanceMatrix);
+#include <project_vertex>`);
+  };
+  W.beaconMat.customProgramCacheKey = () => "beacon-wind";
   const bulbGeo = lathe([[0, -1.5], [0.35, -1.25], [0.75, -0.75], [0.95, -0.1], [0.8, 0.45], [0.42, 0.85], [0.36, 1.2], [0, 1.2]], 7);
   function bulbs(pts, size, colors = PAL, mat = bulbMat) {
     const im = new THREE.InstancedMesh(bulbGeo, mat, pts.length);
@@ -343,7 +352,7 @@ function buildWorld(scene, renderer, low, weak) {
       present(k, Math.cos(a) * r, 0.08, Math.sin(a) * r, s, R(0, 6));
     }
     drift(k, 0, 0, 9.4, 9.4, 0.35);
-    k.done();
+    for (const m of k.done()) if (m.material === M.brass || glass.includes(m.material)) m.material = windy(m.material.clone(), W.wind, "glass-wind" + (m.material === M.brass));
     W.lights.push({ x: BIG.x + 2, y: y + 5, z: BIG.z + 6.5, c: 16754784, i: 60, d: 26 }, { x: BIG.x - 6, y: y + 3, z: BIG.z - 4, c: 16734858, i: 26, d: 17 });
   }
   const sign = (lines, id, s, side) => {
@@ -437,7 +446,7 @@ function buildWorld(scene, renderer, low, weak) {
       const f = sheet((u, v) => [-s * u * 3.95, 0.1 + v * 2.25, Math.sin(u * 9) * 0.02], 8, 4), uv = f.attributes.uv;
       for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 8, uv.getY(i) * 4.8);
       k2.add(keepUV(f), netMat);
-      k2.add(wreathGeo, treeMat, c, 1.5, 0.08 * -1, 0, Math.PI, 0, 1.3);
+      k2.add(wreathGeo, stillMat, c, 1.5, 0.08 * -1, 0, Math.PI, 0, 1.3);
       k2.at(c, 1.02, -0.14, 0, Math.PI);
       bow(k2, cRed, 0.3);
       k2.at();
@@ -594,7 +603,7 @@ function buildWorld(scene, renderer, low, weak) {
     for (const y of [0.55, 1.6]) k.at(-0.62, y, fz + 0.21, 0, 0.35).add(rbox(0.8, 0.13, 0.04, 0.012), M.dark);
     k.at();
     for (const [x, y, w, h] of [[-1.48, 1.15, 0.13, 2.2], [-0.32, 1.15, 0.13, 2.2], [-0.9, 2.24, 1.35, 0.14]]) k.add(rbox(w, h, 0.12, 0.02, 0.01), M.wood, x, y, fz + 0.03);
-    k.add(wreathGeo, treeMat, -0.6, 1.45, fz + 0.26, 0, 0.35, 0, 0.62);
+    k.add(wreathGeo, stillMat, -0.6, 1.45, fz + 0.26, 0, 0.35, 0, 0.62);
     for (const x of [-2.35, 1.4]) {
       const w = x > 0 ? 1.35 : 0.95;
       k.add(keepUV(new THREE.PlaneGeometry(w, 0.95)), wm, x, 1.4, fz + 0.02);
@@ -786,9 +795,9 @@ function buildWorld(scene, renderer, low, weak) {
     k.add(limb([[bx - 0.05, 2.08, -2.3], [bx + 0.18, 2.12, -2.3], [bx + 0.2, 2.28, -2.3]], 0.016, 8, 6), M.iron);
     k.add(blob(0.04, 0.07, 0.04), cRed, bx + 0.2, 2.33, -2.3);
     S.box(bx + 0.1, -2.3, 0.95, 0.55, 0, false);
-    k.add(bundleGeo, treeMat, bx - 0.05, 1.05, -2.3, 0, 0, Math.PI / 2, 0.75, 0.85, 0.75);
+    k.add(bundleGeo, stillMat, bx - 0.05, 1.05, -2.3, 0, 0, Math.PI / 2, 0.75, 0.85, 0.75);
     const net = (kk, x, y, z, rx, ry, rz, s = 1) => {
-      kk.add(bundleGeo, treeMat, x, y, z, rx, ry, rz, s);
+      kk.add(bundleGeo, stillMat, x, y, z, rx, ry, rz, s);
       const pts = (q) => Array.from({ length: 40 }, (_, i) => {
         const t = i / 39, a = q * t * 22, r = 0.4 * Math.pow(1 - t, 0.4) + 0.015;
         return [Math.cos(a) * r, 0.2 + t * 2.15, Math.sin(a) * r];
@@ -1202,7 +1211,7 @@ function buildWorld(scene, renderer, low, weak) {
     k.add(sheet((u, v) => [(0.5 - u) * 1.62, 0.62 + v * 0.62, -2.45 - 0.02 * Math.sin(v * 3)], 6, 5, 2), body);
     k.add(limb([[-0.8, 1.25, -2.45], [0, 1.26, -2.46], [0.8, 1.25, -2.45]], 0.03, 4, 7), body);
     k.add(rbox(0.36, 0.17, 0.015, 6e-3), M.cream, 0, 0.78, -2.49);
-    k.add(bundleGeo, treeMat, -0.35, 1.02, -0.62, -Math.PI / 2 - 0.05, 0, 0.08, 1.05);
+    k.add(bundleGeo, stillMat, -0.35, 1.02, -0.62, -Math.PI / 2 - 0.05, 0, 0.08, 1.05);
     k.add(limb([[-0.8, 1.24, -1.3], [-0.35, 1.5, -1.32], [0.1, 1.05, -1.3]], 0.012, 8, 5), M.rope);
     k.add(pillow(1, 1.2, 0.12), M.snow, 0.3, 0.68, -1.5);
     k.add(pillow(1.2, 0.9, 0.05), M.snow, 0, 1.2, 1.62);

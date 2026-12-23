@@ -1712,6 +1712,7 @@ const Game = {};
   }
   const home = () => state === "menu" || state === "load";
   function lights(dt, t) {
+    var _a, _b;
     const cx = cam.position.x, cz = cam.position.z, l = W.lights.map((o) => [Math.hypot(o.x - cx, o.z - cz), o]).sort((a, b) => a[0] - b[0]);
     const hunt = clamp((threat - 0.5) * 2.2, 0, 1), edge2 = l[pool.length][0];
     pool.forEach((p, i) => {
@@ -1731,6 +1732,10 @@ const Game = {};
       for (const m of [W.beaconMat, W.bulbMat, W.star.material]) m.color.multiplyScalar(0.03 + trick.power * 0.97);
     }
     W.star.rotation.y = t * 0.25;
+    {
+      const s = W.star, h = (_b = (_a = s.userData).h) != null ? _b : _a.h = { x: s.position.x, y: s.position.y, z: s.position.z }, o = W.big.position, b = bendAt(o.x, o.z, h.y - o.y, t);
+      s.position.set(h.x + b[0], h.y + b[1], h.z + b[2]);
+    }
     const who = ghost.on ? ghost.g : S.root, sy = groundY(who.position.x, who.position.z);
     santaLight.position.set(who.position.x + Math.sin(who.rotation.y) * 0.7, sy + 1.5, who.position.z + Math.cos(who.rotation.y) * 0.7);
     santaLight.intensity = state === "caught" ? 0.5 : home() ? 0 : 2.2 + S.pose * 3;
@@ -2043,12 +2048,33 @@ const Game = {};
     b.z = (b.z + air.z * dt) % 24;
     W.snowU.gust.value = g;
     W.wind.gust.value.set(c, q, g);
+    swing(dt, g);
     W.spindrift(dt, air.x, air.z, g, cam.position.x, cam.position.z);
     if (state === "play") scene.fog.density = 0.049 * (1 + g * 0.35);
     if (Math.abs(g - air.said) > 0.03 || g === 0 && air.said) {
       air.said = g;
       Sound.gust(g, -Math.cos(air.dir) * Math.cos(P.yaw) + Math.sin(air.dir) * Math.sin(P.yaw));
     }
+  }
+  function bendAt(x, z, h, t) {
+    const f = (v) => v - Math.floor(v), w = W.wind.gust.value, b = W.wind.bend.value, r = f(Math.sin(x * 1.79 + z * 4.23) * 437.5), q = f(r * 7.31), ph = x * 0.7 + z * 0.9, along = x * w.x + z * w.y, k = clamp(0.5 + along * 0.011, 0, 1), big = Math.hypot(x - BIG.x, z - BIG.z) < 0.5 ? 1 : 0;
+    const s = lerp(lerp(b.x, b.y, k), lerp(b.z, b.w, k), r) * (0.75 + 0.5 * q) + w.z * 0.2 * Math.sin(t * (2.6 + r * 1.3) - along * 0.35), d = h * h * 0.05 / (1 + 0.02 * h * h) * (1 - 0.62 * big), a = d * 0.075 * (0.6 + 0.4 * Math.sin(t * 0.42 - x * 0.09 - z * 0.05)), X = w.x * s * d + Math.sin(t * 1.15 + ph) * a, Z = w.y * s * d + Math.cos(t * 0.9 + ph) * a;
+    return [X, -(X * X + Z * Z) * 0.6 / Math.max(h, 0.6), Z];
+  }
+  const trunk = { a: 0, va: 0, b: 0, vb: 0, past: [], t: 0 };
+  function swing(dt, g) {
+    for (let left = Math.min(dt, 0.2); left > 1e-6; left -= 0.017) {
+      const h = Math.min(left, 0.017);
+      trunk.va += ((g - trunk.a) * 12.5 - trunk.va * 0.95) * h;
+      trunk.a += trunk.va * h;
+      trunk.vb += ((g - trunk.b) * 6.2 - trunk.vb * 0.7) * h;
+      trunk.b += trunk.vb * h;
+    }
+    trunk.t += dt;
+    trunk.past.push([trunk.t, trunk.a, trunk.b]);
+    while (trunk.past.length > 2 && trunk.past[1][0] < trunk.t - 0.55) trunk.past.shift();
+    const o = trunk.past[0];
+    W.wind.bend.value.set(trunk.a, o[1], trunk.b, o[2]);
   }
   function frame(dt) {
     if (state !== "pause") weather(dt);

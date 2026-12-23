@@ -230,22 +230,37 @@ function conifer(sp, lod = 0, k = 1) {
   for (let i = 0; i < 3; i++) bough(q, [cx(1), H * 0.93, 0], i * 2.1, 0.2 * Math.min(k, 2), 0.2 * Math.min(k, 2), sp.pine * 2, { rise: 2.1, droop: 0, tip: 0, segs: 1, hang: false }); // leader
   return q.build();
 }
-function needleMaterial(wind, atlas, a2c) {
+// How far the wind pushes a tree, shared by everything that has to move together: near trees, distant pictures of trees, torch shadows and the big tree's lights.
+// uW: wind direction and gust strength. uB: two springy trunks, a quick and a slow one, each now and a moment ago. Every tree is a blend of them, so no two swing alike.
+const WIND = () => `uniform float uT;uniform vec3 uW;uniform vec4 uB;
+  vec3 windBend(vec3 o,float h){
+    float r=fract(sin(o.x*1.79+o.z*4.23)*437.5),q=fract(r*7.31),ph=o.x*.7+o.z*.9,big=step(distance(o.xz,vec2(${BIG.x.toFixed(2)},${BIG.z.toFixed(2)})),.5);h=max(h,0.);
+    vec2 b=mix(uB.xz,uB.yw,clamp(.5+dot(o.xz,uW.xy)*.011,0.,1.)); // a gust reaches the trees upwind first
+    float s=mix(b.x,b.y,r)*(.75+.5*q)+uW.z*.2*sin(uT*(2.6+r*1.3)-dot(o.xz,uW.xy)*.35);
+    float d=h*h*.05/(1.+.02*h*h)*(1.-.62*big);
+    vec3 w=vec3(uW.x,0.,uW.y)*s*d;w.xz+=vec2(sin(uT*1.15+ph),cos(uT*.9+ph))*d*.075*(.6+.4*sin(uT*.42-o.x*.09-o.z*.05));
+    w.y=-dot(w.xz,w.xz)*.6/max(h,.6);return w;} // a bent trunk is a shorter one
+  vec3 windLocal(vec3 w,mat4 m){return (vec4(w,0.)*m).xyz/vec3(dot(m[0].xyz,m[0].xyz),dot(m[1].xyz,m[1].xyz),dot(m[2].xyz,m[2].xyz));}
+`;
+const BEND = `mat4 wm=modelMatrix;
+  #ifdef USE_INSTANCING
+  wm=modelMatrix*instanceMatrix;
+  #endif
+  vec3 wo=wm[3].xyz;float upright=smoothstep(.75,.95,wm[1].y/length(wm[1].xyz)),wh=(wm*vec4(transformed,1.)).y-wo.y;transformed+=windLocal(windBend(wo,wh)*upright,wm);`;
+function windy(m, wind, key) { const old = m.onBeforeCompile, had = Object.prototype.hasOwnProperty.call(m, 'onBeforeCompile'); m.onBeforeCompile = (s, r) => { if (had) old.call(m, s, r); s.uniforms.uT = wind; s.uniforms.uW = wind.gust; s.uniforms.uB = wind.bend; s.vertexShader = WIND() + s.vertexShader.replace('#include <project_vertex>', BEND + '\n#include <project_vertex>'); }; m.customProgramCacheKey = () => key; return m; }
+function needleMaterial(wind, atlas, a2c, still) {
   const m = new THREE.MeshLambertMaterial({ map: atlas, alphaTest: 0.4, side: THREE.DoubleSide, vertexColors: true, alphaToCoverage: a2c });
-  m.extensions = { derivatives: true };
+  m.extensions = { derivatives: true }; if (still) m.defines = { STILL: '' }; // for wreaths and netted trees, which are tied down
   m.onBeforeCompile = s => {
-    s.uniforms.uT = wind; s.uniforms.uW = wind.gust;
-    s.vertexShader = 'uniform float uT;uniform vec3 uW;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-      vec3 wo=vec3(0.);
-      #ifdef USE_INSTANCING
-      wo=instanceMatrix[3].xyz;
-      #endif
-      float gust=.55+.45*sin(uT*.42-wo.x*.09-wo.z*.05)+.3*sin(uT*1.1+wo.z*.13);float ph=wo.x*.7+wo.z*.9;
-      float sway=transformed.y*transformed.y*.0022*gust;transformed.x+=sin(uT*1.15+ph)*sway;transformed.z+=cos(uT*.9+ph)*sway;
-      float rim=length(position.xz);transformed.y+=sin(uT*2.3+position.x*3.1+position.z*2.7+ph)*.022*rim*gust;
-      #ifdef USE_INSTANCING
-      if(uW.z>.01){vec3 wl=(vec4(uW.x,0.,uW.y,0.)*instanceMatrix).xyz/dot(instanceMatrix[0],instanceMatrix[0]);float buf=.62+.38*sin(uT*4.6+ph*1.7);
-      transformed.xz+=wl.xz*uW.z*transformed.y*transformed.y*.0075*buf;transformed.y+=sin(uT*11.+position.x*5.+position.z*4.+ph)*.035*rim*uW.z;}
+    s.uniforms.uT = wind; s.uniforms.uW = wind.gust; s.uniforms.uB = wind.bend;
+    s.vertexShader = WIND() + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      #ifndef STILL
+      ${BEND}
+      // Boughs swing round downwind, lift on the lee side and shiver. They turn about the trunk and never stretch.
+      float rim=min(length(position.xz),1.6)*(distance(wo.xz,vec2(${BIG.x.toFixed(2)},${BIG.z.toFixed(2)}))<.5?.2:1.),ph=wo.x*.7+wo.z*.9;vec2 out2=position.xz/max(length(position.xz),.05);
+      vec2 side=windLocal(vec3(uW.x,0.,uW.y),wm).xz;float lee=dot(side,out2),gs=uW.z*rim*(.65+.35*sin(uT*5.2+ph+position.y*2.6));
+      transformed.xz+=(side-out2*lee)*gs*.2;transformed.y+=lee*gs*.09;
+      transformed.y+=rim*(sin(uT*2.3+position.x*3.1+position.z*2.7+ph)*.02+uW.z*.03*sin(uT*9.+position.y*7.+out2.x*2.+ph));
       #endif`);
     // Keep fine needles solid as they shrink with distance, and light both sides of a card alike
     s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
@@ -257,25 +272,25 @@ function needleMaterial(wind, atlas, a2c) {
 }
 // Draws every tree on the farm: full boughs close by, simple ones in the middle, a baked picture far away.
 class Forest {
-  constructor(scene, renderer, mat, atlas, low, weak) {
+  constructor(scene, renderer, mat, atlas, low, weak, wind) {
     this.near = weak ? 6 : low ? 8 : 12.5; this.mid = weak ? 14 : low ? 19 : 27; this.range = weak ? 46 : 56; this.far = this.range; this.list = []; this.scene = scene; this.kinds = SPECIES.map(sp => ({ sp, geo: [conifer(sp, low ? 1 : 0), conifer(sp, 1)] })); this.mat = mat; this.low = low;
     const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: atlas, alphaTest: 0.4, side: THREE.DoubleSide }), ghost = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, map: atlas, alphaTest: 0.4, side: THREE.DoubleSide }); // the shadow pass copies map and cut-off from this
-    this.depth = depth; this.ghost = ghost;
+    this.depth = depth; this.ghost = ghost; this.wdepth = windy(depth.clone(), wind, 'depth-wind'); // the torch throws moving shadows. The moon's are redrawn too seldom for that, so they keep still
     for (const k of this.kinds) {
-      k.far = this.bake(renderer, k, atlas); if (!low) continue;
+      k.far = this.bake(renderer, k, atlas); windy(k.far.mat, wind, 'far-wind'); if (!low) continue;
       // On phones each tree's shadow comes from its flat picture, turned to face whichever light is being drawn
       const o = { map: k.far.mat.map, alphaTest: 0.45, side: THREE.DoubleSide }; k.ghost = new THREE.MeshBasicMaterial({ ...o, colorWrite: false, depthWrite: false }); k.depth = new THREE.MeshDepthMaterial({ ...o, depthPacking: THREE.RGBADepthPacking });
       k.depth.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef USE_INSTANCING
         vec3 lp=-(vec4(modelViewMatrix[3].xyz,0.)*modelViewMatrix).xyz-instanceMatrix[3].xyz; // works in the parent's space, so parents may move but not turn
         vec2 ld=normalize(lp.xz+.0001);transformed=vec3(transformed.x*ld.y,transformed.y,-transformed.x*ld.x);
-        #endif`); }; k.depth.customProgramCacheKey = () => 'cutout';
+        #endif`); }; k.depth.customProgramCacheKey = () => 'cutout'; k.wdepth = new THREE.MeshDepthMaterial({ ...o, depthPacking: THREE.RGBADepthPacking }); k.wdepth.onBeforeCompile = k.depth.onBeforeCompile; windy(k.wdepth, wind, 'cutout-wind');
     }
   }
   bake(renderer, k, atlas) {
     const H = k.sp.H * 1.04, w = k.sp.r * 1.42, plain = GLO.one || GLO.ldr, gain = plain ? 2.5 : 1, rt = new THREE.WebGLRenderTarget(256, 512, { type: plain ? THREE.UnsignedByteType : THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }), s = new THREE.Scene(), c = new THREE.OrthographicCamera(-w, w, H, -0.12, 0.1, 40); c.position.z = 20;
     const paint = new THREE.MeshBasicMaterial({ map: atlas, alphaTest: 0.3, side: THREE.DoubleSide, vertexColors: true }); paint.color.setScalar(gain); paint.defines = { NO_PACK: '' }; s.add(new THREE.Mesh(k.geo[0], paint)); const old = renderer.getRenderTarget(), col = new THREE.Color(); renderer.getClearColor(col); const al = renderer.getClearAlpha(); renderer.setClearColor(0x04080a, 0); renderer.setRenderTarget(rt); renderer.clear(); renderer.render(s, c); renderer.setRenderTarget(old); renderer.setClearColor(col, al);
-    const g = new THREE.PlaneGeometry(w * 2, H + 0.12, 2, 1).translate(0, (H - 0.12) / 2, 0), n = g.attributes.normal, p = g.attributes.position; for (let i = 0; i < n.count; i++) { const x = p.getX(i) / w * 0.8, l = Math.hypot(x, 0.35, 0.6); n.setXYZ(i, x / l, 0.35 / l, 0.6 / l); }
+    const g = new THREE.PlaneGeometry(w * 2, H + 0.12, 2, 5).translate(0, (H - 0.12) / 2, 0), n = g.attributes.normal, p = g.attributes.position; for (let i = 0; i < n.count; i++) { const x = p.getX(i) / w * 0.8, l = Math.hypot(x, 0.35, 0.6); n.setXYZ(i, x / l, 0.35 / l, 0.6 / l); }
     const mat = new THREE.MeshLambertMaterial({ map: rt.texture, alphaTest: 0.45 }); mat.color.setScalar(1 / gain); mat.defines = { LINEAR_MAP: '' }; return { geo: g, mat };
   }
   add(t) { this.list.push(t); }
@@ -285,11 +300,11 @@ class Forest {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), n = this.list.length; this.mats = new Float32Array(n * 16); this.px = new Float32Array(n); this.pz = new Float32Array(n);
     this.list.forEach((t, i) => { e.set((t.lz || 0) * t.lean + R(-0.03, 0.03), R(0, 6.28), -(t.lx || 0) * t.lean + R(-0.03, 0.03), 'XZY'); m.compose(new THREE.Vector3(t.x, t.y, t.z), q.setFromEuler(e), new THREE.Vector3(t.w, t.h, t.w)); m.toArray(this.mats, i * 16); this.px[i] = t.x; this.pz[i] = t.z; const b = R(0.72, 1.18); t.c = [b * R(0.88, 1.12), b, b * R(0.86, 1.06)]; });
     for (const [ki, k] of this.kinds.entries()) { const cnt = this.list.filter(t => t.kind === ki).length + 1, mk = (g, mt, cast) => { const im = new THREE.InstancedMesh(g, mt, cnt); im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); if (!cast) im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cnt * 3).fill(1), 3); im.frustumCulled = false; im.count = 0; im.receiveShadow = !cast; im.castShadow = cast; this.scene.add(im); return im; };
-      k.im = [mk(k.geo[0], this.mat, false), mk(k.geo[1], this.mat, false), mk(k.far.geo, k.far.mat, false)]; { const gh = this.low ? mk(k.far.geo, k.ghost, true) : mk(k.geo[1], this.ghost, true); gh.customDepthMaterial = k.depth || this.depth; k.im.push(gh);
+      k.im = [mk(k.geo[0], this.mat, false), mk(k.geo[1], this.mat, false), mk(k.far.geo, k.far.mat, false)]; { const gh = this.low ? mk(k.far.geo, k.ghost, true) : mk(k.geo[1], this.ghost, true); gh.customDepthMaterial = k.wdepth || this.wdepth; k.im.push(gh);
         // It exists only for the shadow pass, so it draws nothing in the ordinary view
         gh.total = 0; gh.onBeforeShadow = () => { gh.count = gh.total; }; gh.onBeforeRender = () => { gh.count = 0; };
         // The moon has its own set, because its shadows are drawn a slice at a time
-        const mo = k.moon = this.low ? mk(k.far.geo, k.ghost, true) : mk(k.geo[1], this.ghost, true); mo.customDepthMaterial = gh.customDepthMaterial; mo.total = 0; mo.onBeforeShadow = () => { mo.count = mo.total; }; mo.onBeforeRender = () => { mo.count = 0; }; } }
+        const mo = k.moon = this.low ? mk(k.far.geo, k.ghost, true) : mk(k.geo[1], this.ghost, true); mo.customDepthMaterial = k.depth || this.depth; mo.total = 0; mo.onBeforeShadow = () => { mo.count = mo.total; }; mo.onBeforeRender = () => { mo.count = 0; }; } }
   }
   // Loads slice s of n: every nth tree around a point
   moonFill(cx, cz, s, n) {
